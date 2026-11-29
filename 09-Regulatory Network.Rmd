@@ -1,0 +1,238 @@
+```{r}
+adjacency_df <- as.data.frame(as.table(DEG_100_KD_30_deduplicate))
+adjacency_df <- adjacency_df[adjacency_df$Freq == 1, ]  
+adjacency_df <- adjacency_df[, c(2, 1, 3)]
+colnames(adjacency_df) <- c("KD_Gene", "Gene", "value")
+adjacency_df <- adjacency_df[, c("KD_Gene", "Gene")]
+adjacency_df$KD_Gene <- as.character(adjacency_df$KD_Gene)
+adjacency_df$Gene <- as.character(adjacency_df$Gene)
+adjacency_df <- adjacency_df[adjacency_df$KD_Gene != adjacency_df$Gene, ]
+adjacency_df$logFC <- mapply(function(kd, deg) {
+  FC_DEG_100_KD_30_deduplicate[deg, kd]
+}, adjacency_df$KD_Gene, adjacency_df$Gene)
+adjacency_df$Regulated<-ifelse(adjacency_df$logFC < 0,"Activation","Inhibition")
+
+exprSet<-fread("TCGA.BRCA.sampleMap_HiSeqV2.gz",header=T,sep="\t")
+exprSet<-as.data.frame(exprSet)
+rownames(exprSet) <- exprSet[,1]
+exprSet <- exprSet[,-1]
+surdata<-read.table("202300511-BRCA-survival-data.txt",header = T,sep="\t")
+rownames(surdata)<-surdata$sample
+surdata <- surdata[,-1]
+
+pheno<-read.table("TCGA.BRCA.sampleMap_BRCA_clinicalMatrix",header = T,sep="\t")
+rownames(pheno)<-pheno$sampleID
+pheno<-pheno[,-1]
+
+pheno_x<-pheno[colnames(exprSet),]
+Norm_samples<-rownames(pheno_x[pheno_x$sample_type=="Solid Tissue Normal",])
+Normal_exprset_x<-exprSet[,Norm_samples]
+table(duplicated(surdata$X_PATIENT))
+choose_samples<-rownames(surdata[!duplicated(surdata$X_PATIENT),])
+surdata<-surdata[choose_samples,]
+pheno<-pheno[choose_samples,]
+table(pheno$sample_type)
+choose_samples <- rownames(pheno[pheno$sample_type=="Primary Tumor",])
+BRCA_exprset<-exprSet[,intersect(choose_samples,colnames(exprSet))]
+library(limma)
+library(org.Hs.eg.db)
+library(AnnotationDbi)
+mapping <- AnnotationDbi::select(org.Hs.eg.db,keys = rownames(BRCA_exprset),keytype = "ALIAS",columns = "SYMBOL")
+mapping <- mapping[!duplicated(mapping$ALIAS), ]
+idx <- match(rownames(BRCA_exprset), mapping$ALIAS)
+new_symbols <- mapping$SYMBOL[idx]
+keep <- !is.na(new_symbols)
+expr <- as.matrix(BRCA_exprset[keep, ])
+rownames(expr) <- new_symbols[keep]
+expr_avg <- avereps(expr)
+BRCA_exprset <- t(expr_avg)
+
+library(corrplot)
+library(ggpubr)
+Gene_list<-intersect(unique(c(adjacency_df$KD_Gene,adjacency_df$Gene)),colnames(BRCA_exprset))
+BRCA_exprset_1<-BRCA_exprset[,Gene_list]
+
+Cor_BRCA<-cor(BRCA_exprset_1,method = "pearson")
+adjacency_df_1<-adjacency_df[adjacency_df$KD_Gene%in%intersect(adjacency_df$KD_Gene,colnames(Cor_BRCA)),]
+adjacency_df_1<-adjacency_df_1[adjacency_df_1$Gene%in%intersect(adjacency_df_1$Gene,colnames(Cor_BRCA)),]
+adjacency_df$KD_Gene <- as.character(adjacency_df$KD_Gene)
+adjacency_df$Gene    <- as.character(adjacency_df$Gene)
+
+adjacency_df$key <- paste(
+  pmin(adjacency_df$KD_Gene, adjacency_df$Gene),
+  pmax(adjacency_df$KD_Gene, adjacency_df$Gene),
+  sep = "_")
+
+adjacency_Cor$key <- paste(
+  pmin(adjacency_Cor$Gene_A, adjacency_Cor$Gene_B),
+  pmax(adjacency_Cor$Gene_A, adjacency_Cor$Gene_B),
+  sep = "_")
+
+adjacency_df_1$Correlation <-Cor_BRCA[cbind(adjacency_df_1$KD_Gene, adjacency_df_1$Gene)]
+adjacency_df_1$status <-ifelse((adjacency_df_1$Correlation>0&adjacency_df_1$Regulated=="Activation")|(adjacency_df_1$Correlation<0&adjacency_df_1$Regulated=="Inhibition"),"Keep","NO")
+
+adjacency_retained<-adjacency_df_1[adjacency_df_1$status=="Keep",]
+adjacency_retained_1<-adjacency_retained[abs(adjacency_retained$Correlation)>=0.1,]#
+Node_attri<-data.frame(Node=unique(c(adjacency_retained_1$Gene_A,adjacency_retained_1$Gene_B)),class=ifelse(unique(c(adjacency_retained_1$Gene_A,adjacency_retained_1$Gene_B))%in%colnames(FC_DEG_100_KD_30_deduplicate),"KD_Gene","Other_Gene"))
+write.csv(adjacency_retained_1[,c(1,2,4)],"20260729-1-adjacency_retained_1.csv",row.names = F)
+#read DRKG 
+Drkg<-read.delim("drkg.tsv",header = F,stringsAsFactors = FALSE, check.names = FALSE)
+colnames(Drkg)<-c("Node1","Interaction","Node2")
+Drkg_Gene_Gene <- Drkg[grepl("Gene:Gene$", Drkg$Interaction), ]
+length(unique(paste0(Drkg_Gene_Gene$Node1,Drkg_Gene_Gene$Node2)))
+Drkg_Gene_Gene$Node1<-sub("^Gene::", "", Drkg_Gene_Gene$Node1)
+Drkg_Gene_Gene$Node2<-sub("^Gene::", "", Drkg_Gene_Gene$Node2)
+length(unique(c(Drkg_Gene_Gene$Node1,Drkg_Gene_Gene$Node2)))
+
+library(org.Hs.eg.db)
+library(AnnotationDbi)
+library(dplyr)
+Drkg_Gene_Gene$node1_symbol <- mapIds(org.Hs.eg.db,keys = Drkg_Gene_Gene$Node1,column = "SYMBOL",keytype = "ENTREZID",
+  multiVals = "first")
+Drkg_Gene_Gene$node2_symbol <- mapIds(org.Hs.eg.db,keys = Drkg_Gene_Gene$Node2,column = "SYMBOL",keytype = "ENTREZID",multiVals = "first" )
+Drkg_Gene_Gene<-Drkg_Gene_Gene[!is.na(Drkg_Gene_Gene$node1_symbol) & !is.na(Drkg_Gene_Gene$node2_symbol),]
+Drkg_filtered <- Drkg_Gene_Gene %>%filter(node1_symbol %in% Node_attri$Node,node2_symbol %in% Node_attri$Node)
+Drkg_filtered$node1_symbol <- as.character(Drkg_filtered$node1_symbol)
+Drkg_filtered$node2_symbol <- as.character(Drkg_filtered$node2_symbol)
+
+library(dplyr)
+Drkg_pairs <- Drkg_filtered %>%mutate(pair_std = ifelse(node1_symbol < node2_symbol,paste(node1_symbol, node2_symbol, sep = "_"),paste(node2_symbol, node1_symbol, sep = "_")))%>%distinct(pair_std)
+adj_pairs <- adjacency_retained_1 %>%mutate(pair_std = ifelse(KD_Gene    < Gene,paste(KD_Gene   , Gene, sep = "_"),paste(Gene, KD_Gene, sep = "_")))
+shared_pairs <- adj_pairs %>%
+  inner_join(Drkg_pairs, by = "pair_std")
+
+library(ggplot2)
+df <- data.frame(Category = c("Known (DRKG)", "Unknown"), Count = c(7659, 644049 - 7659))
+df$Percent <- round(df$Count / sum(df$Count) * 100, 2)
+df$Label <- paste0(df$Category, "\n", df$Count, " (", df$Percent, "%)")
+ggplot(df, aes(x = "", y = Count, fill = Category)) +geom_col(width = 1, color = "white") +
+  coord_polar(theta = "y") +  geom_text(aes(label = Label),position = position_stack(vjust = 0.5),size = 4) +
+  labs(title = "Known vs Unknown Drug-Disease Associations") +
+  theme_void() +  theme(plot.title = element_text(hjust = 0.5, face = "bold"),legend.position = "none") +
+  scale_fill_manual(values = c("#4DBBD5", "#E64B35"))
+
+
+#统计各种调控motif的数量
+#1 multicomponent-loop
+
+loops <- character()
+find_cycle <- function(start, current, path, maxlen = 5){
+  if(length(path) > maxlen) return(NULL)
+  nbrs <- neighbors(g, current, mode = "out")$name
+  for(next_node in nbrs){
+    if(next_node == start && length(path) == 3){
+      cycle <- sort(path)
+      loops <<- c(loops, paste(cycle, collapse=","))
+    } else if(!(next_node %in% path)){
+      find_cycle(start,next_node,c(path, next_node),maxlen)}}}
+for(v in V(g)$name){find_cycle(v, v, v, maxlen = 5)}
+multicomponent_loop <- data.frame(Relationship = "multicomponent_loop",Genes = unique(loops),stringsAsFactors = FALSE)
+
+#2 single-input
+edges <- adjacency_retained_1 %>%transmute(from = KD_Gene, to = Gene)
+reverse_edges <- edges %>%transmute(from = to, to = from)
+candidates <- edges %>%group_by(from) %>% summarise(targets = list(unique(to)), .groups = "drop") %>% filter(lengths(targets) > 1)
+single_input <- candidates %>%rowwise() %>%mutate(regulator = from,targets = list(targets),valid = !any(paste(targets, regulator) %in%paste(reverse_edges$from, reverse_edges$to))) %>%ungroup() %>%filter(valid) %>%rowwise() %>%transmute(Relationship = "single_input",Genes = paste(c(regulator, targets), collapse = ",")) %>%ungroup()
+library(stringr)
+single_input <- single_input %>%mutate(Regulator = word(Genes, 1, sep = fixed(",")),Targets = sub("^[^,]+,", "", Genes),Target_count = str_count(Genes, ",")) %>%select(Relationship, Regulator, Targets, Target_count)
+
+#3 Feedforword loop (3 genes)
+edges <- adjacency_retained_1 %>%select(from = KD_Gene,to = Gene,Regulated)
+Feedforword_loop_3 <- edges %>%rename(A = from, B = to, RegAB = Regulated) %>%inner_join(
+    edges %>%rename(A = from, C = to, RegAC = Regulated),by = "A") %>%filter(B != C) %>%
+  inner_join(edges %>%rename(B = from, C = to, RegBC = Regulated),by = c("B", "C")) %>%
+  filter(A != B,A != C,B != C) %>%
+  mutate(Relationship = "feedforward_loop",Genes = paste(A, B, C, sep = ",")) %>%
+  distinct(Genes, .keep_all = TRUE) %>%select(Relationship, Genes,RegAB, RegAC, RegBC)
+
+#4 Regulator chain
+edges <- adjacency_retained_1 %>%select(from = KD_Gene,to   = Gene,Regulated)
+g <- graph_from_data_frame(edges, directed = TRUE)
+edge_reg <- setNames(edges$Regulated,paste(edges$from, edges$to, sep = "->"))
+regulators <- unique(edges$from)
+source_regs <- regulators[degree(g, v = regulators, mode = "in") == 0]
+terminal_genes <- setdiff(V(g)$name, regulators)
+max_len <- 5 
+chains <- list()
+dfs_chain <- function(path){last <- tail(path, 1)
+    if(length(path) > max_len) return()
+    if(last %in% terminal_genes && length(path) >= 3){
+        regs <- sapply(seq_len(length(path)-1), function(i)
+            edge_reg[paste(path[i], path[i+1], sep="->")])
+        chains[[length(chains)+1]] <<-
+            data.frame(Relationship = "regulator_chain", Genes = paste(path, collapse=","),Regulation = paste(regs, collapse=","),Gene_count = length(path),stringsAsFactors = FALSE)}
+    nbrs <- neighbors(g, last, mode="out")$name
+    nbrs <- setdiff(nbrs, path)
+    for(n in nbrs)dfs_chain(c(path, n))}
+regulator_chain <- bind_rows(chains) %>%distinct(Genes, .keep_all = TRUE)
+
+#5 Multi-input motifs
+library(data.table) 
+library(Matrix)
+find_multi_input_motifs <- function(edges,direction = "Activation",n_targets_required = 5,verbose = TRUE) {
+  stopifnot(all(c("KD_Gene", "Gene", "Regulated") %in% names(edges)))
+  dt <- as.data.table(edges)
+  dt <- unique(dt[Regulated == direction, .(KD_Gene, Gene)])
+  if (verbose) cat(sprintf("[%s] edges: %d, regulators: %d, targets: %d\n",
+                            direction, nrow(dt),
+                            uniqueN(dt$KD_Gene), uniqueN(dt$Gene)))
+  reg_levels <- sort(unique(dt$KD_Gene))
+  tgt_levels <- sort(unique(dt$Gene))
+  reg_id <- setNames(seq_along(reg_levels), reg_levels)
+  tgt_id <- setNames(seq_along(tgt_levels), tgt_levels)
+  dt[, `:=`(r = reg_id[KD_Gene], t = tgt_id[Gene])]
+  n_reg <- length(reg_levels)
+  n_tgt <- length(tgt_levels)
+  M <- sparseMatrix(i = dt$r, j = dt$t, x = 1,dims = c(n_reg, n_tgt))
+  rownames(M) <- reg_levels
+  colnames(M) <- tgt_levels
+  setkey(dt, t)
+  pairs_long <- dt[dt, on = "t", allow.cartesian = TRUE, nomatch = NULL]
+  pairs_long <- pairs_long[r < i.r, .(A = r, B = i.r, t)]
+  pair_summary <- pairs_long[, .(n = .N, targets = list(t)), by = .(A, B)]
+  qualifying <- pair_summary[n >= n_targets_required]
+  if (verbose) cat(sprintf("[%s] qualifying regulator pairs (>=%d shared targets): %d\n",
+                            direction, n_targets_required, nrow(qualifying)))
+  if (nrow(qualifying) == 0) {
+    return(data.table(`multi-input` = character(), regulators = character(),
+                       targets = character(), regulated = character()))}
+  found <- vector("list", nrow(qualifying))
+  n_found <- 0L
+  qualifying[, pair_idx := .I]
+  for (k in seq_len(nrow(qualifying))) {
+    a <- qualifying$A[k]; b <- qualifying$B[k]
+    S <- qualifying$targets[[k]]   
+    v <- sparseVector(x = 1, i = S, length = n_tgt)
+    inter_sizes <- as.numeric(M %*% v)
+    cand <- which(inter_sizes == n_targets_required)
+    cand <- setdiff(cand, c(a, b))
+    if (length(cand) > 0) {
+      for (c in cand) {
+        shared_t <- S[S %in% which(M[c, ] > 0)]
+        if (length(shared_t) == n_targets_required) {
+          n_found <- n_found + 1L
+          found[[n_found]] <- list(reg = sort(c(a, b, c)), tgt = sort(shared_t))}} }
+    if (verbose && k %% 20000 == 0) {
+      cat(sprintf("[%s]  processed %d / %d pairs, raw hits so far: %d\n",
+                   direction, k, nrow(qualifying), n_found))} }
+  found <- found[seq_len(n_found)]
+  if (verbose) cat(sprintf("[%s] raw trio hits (pre-dedup): %d\n", direction, length(found)))
+  reg_key <- vapply(found, function(x) paste(x$reg, collapse = "_"), character(1))
+  keep_idx <- !duplicated(reg_key)
+  found <- found[keep_idx]
+  if (verbose) cat(sprintf("[%s] unique trios after dedup: %d\n", direction, length(found)))
+  out <- rbindlist(lapply(found, function(x) {
+    reg_names <- sort(reg_levels[x$reg])
+    tgt_names <- sort(tgt_levels[x$tgt])
+    data.table(
+      `multi-input` = "multi-input",
+      regulators   = paste(reg_names, collapse = ","),
+      targets      = paste(tgt_names, collapse = ","),
+      regulated    = paste(rep(direction, 15), collapse = ",") ) }))
+  out}
+
+if (sys.nframe() == 0) {
+  motifs_activation <- find_multi_input_motifs(adjacency_retained_1, direction = "Activation")
+  fwrite(motifs_activation, "multi_input_motifs_Activation_R.csv")}
+
+```

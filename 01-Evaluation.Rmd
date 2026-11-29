@@ -1,0 +1,21 @@
+```{r}
+library(ggpubr)
+Himap_Eval_3<-read.csv("20250716-1-Tech-evaluation-3-231-batch-in.csv",header = T,row.names = 1)
+ggscatter(data.frame("MDA_MB_231_Rep1"=Himap_Eval_3[,1],"MDA_MB_231_Rep2"=Himap_Eval_3[,2]), x = "MDA_MB_231_Rep1", y = "MDA_MB_231_Rep2", add = "reg.line",color="grey51",size = 1,alpha=0.4) +stat_cor(aes(label = paste(..r.label.., ..p.label.., sep = "~`,`~")), label.x = 0,label.y = 15)
+
+Himap_Eval_4<-read.csv("20250716-1-Tech-evaluation-4-231-batch-between.csv",header = T,row.names = 1)
+ggscatter(data.frame("MDA_MB_231_Rep1"=Himap_Eval_4[,1],"MDA_MB_231_Rep2"=Himap_Eval_4[,2]), x = "MDA_MB_231_Rep1", y = "MDA_MB_231_Rep2", add = "reg.line",color="grey51",size = 1,alpha=0.4) +stat_cor(aes(label = paste(..r.label.., ..p.label.., sep = "~`,`~")), label.x = 0,label.y = 15)
+
+HiMAP_HepG2_231<-read.csv("20290917-HepG2-MDA-MB-231-HiMAP-log-expression-compare.csv",header = T,row.names = 1)
+ggscatter(data.frame("MDA_MB_231"=HiMAP_HepG2_231[,1],"HepG2"=HiMAP_HepG2_231[,2]), x = "MDA_MB_231", y = "HepG2", add = "reg.line",color="grey51",size = 1,alpha=0.4) +stat_cor(aes(label = paste(..r.label.., ..p.label.., sep = "~`,`~")), label.x = 0,label.y = 15)
+
+Himap_RNA_seq<-read.csv("20250928-1-HiMAP-seq_RNA-seq.csv",header = T,row.names = 1)
+ggscatter(data.frame("HiMAP_seq"=Himap_RNA_seq[,1],"RNA_seq"=Himap_RNA_seq[,2]), x = "HiMAP_seq", y = "RNA_seq", add = "reg.line",color="grey51",size = 1,alpha=0.4)
+
+Himap_Eval_1<-read.csv("20250716-1-Tech-evaluation-1-HepG2-batch-in.csv",header = T,row.names = 1)
+ggscatter(data.frame("HepG2_Rep1"=Himap_Eval_1[,1],"HepG2_Rep2"=Himap_Eval_1[,2]), x = "HepG2_Rep1", y = "HepG2_Rep2", add = "reg.line",color="grey51",size = 1,alpha=0.4) +stat_cor(aes(label = paste(..r.label.., ..p.label.., sep = "~`,`~")), label.x = 0,label.y = 15)
+
+Himap_Eval_2<-read.csv("20250716-1-Tech-evaluation-2-HepG2-batch-between.csv",header = T,row.names = 1)
+ggscatter(data.frame("HepG2_Rep1"=Himap_Eval_2[,1],"HepG2_Rep2"=Himap_Eval_2[,2]), x = "HepG2_Rep1", y = "HepG2_Rep2", add = "reg.line",color="grey51",size = 1,alpha=0.4) +stat_cor(aes(label = paste(..r.label.., ..p.label.., sep = "~`,`~")), label.x = 0,label.y = 15)
+```
+

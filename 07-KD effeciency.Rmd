@@ -1,0 +1,13 @@
+```{r}
+#statist the KD effeiciency
+library(ggplot2)
+KD_info$KD_fraction<-1-KD_info$KD_efficiency/100
+KD_info$KD_fraction<-ifelse(KD_info$KD_fraction>1,1,KD_info$KD_fraction)
+ggplot(KD_info, aes(x = KD_fraction)) +stat_ecdf(geom = "line", size = 1, color = "steelblue") +labs(x = "On-target knockdown (fraction mRNA remaining)",y = "Cumulative density") + theme_minimal(base_size = 14)
+KD_info$KD_efficiency<-ifelse(KD_info$KD_efficiency<0,0,KD_info$KD_efficiency)
+ggplot(KD_info, aes(x = KD_efficiency)) +geom_density(fill = "PaleTurquoise3", alpha = 0.5) +geom_vline(aes(xintercept = median(KD_efficiency, na.rm = TRUE)), color = "PaleTurquoise3", linetype = "dashed", size = 0.6) +
+  annotate("text", x = median(KD_info$KD_efficiency, na.rm = TRUE), y = 0.02, # adjust depending on your density scale
+           label = paste0("Median = ",median(KD_info$KD_efficiency, na.rm = TRUE)),  vjust = -0.5, 
+           color = "black")+labs(x = "On-target knockdown efficiency",y = "Density") + theme_classic(base_size = 14)
+```
+

@@ -1,0 +1,67 @@
+```{r}
+#Differentially expressed analysis
+library(DESeq2)
+Dir<-"20250731_DESeq2_siRNA"
+FC<-matrix(0,18747,8590);
+pvalue<-matrix(0,18747,8590);
+DEG_num<-c()
+KD_Gene<-c()
+Plate_1<-c()
+Rep_num<-c()
+NC_num<-c()
+Treatment<-c()
+log2_FC<-c()
+k=1
+if (!file.exists(Dir)) dir.create(Dir)
+for(i in 1:length(unique(Meta_UMI_all_3$Plate))){
+  Meta_plate<-Meta_UMI_all_3[Meta_UMI_all_3$Plate==unique(Meta_UMI_all_3$Plate)[i],]
+  Count_plate<-Gene_UMI_count_2[,Meta_UMI_all_3[Meta_UMI_all_3$Plate==unique(Meta_UMI_all_3$Plate)[i],]$Sample_ID]
+  Meta_plate_NC<-Meta_plate[Meta_plate$Treatment=="NC",]
+  Meta_plate_siRNA<-Meta_plate[Meta_plate$Treatment!="NC",]
+  Count_NC<-Count_plate[,Meta_plate_NC$Sample_ID]
+  colnames(Count_NC)<-paste0(rep("NC",ncol(Count_NC)),"_",rep(1:ncol(Count_NC)))
+  Num_NC_sample<-ncol(Count_NC)
+  for(j in 1:length(unique(Meta_plate_siRNA$Symbol))){
+    Meta<-Meta_plate_siRNA[Meta_plate_siRNA$Symbol==unique(Meta_plate_siRNA$Symbol)[j],]
+    Count<-as.matrix(Count_plate[,Meta$Sample_ID])
+    colnames(Count)<-paste0(rep(unique(Meta_plate_siRNA$Symbol)[j],ncol(Count)),"_",rep(1:ncol(Count)))
+    condition=factor(c(rep("NC",Num_NC_sample),rep(unique(Meta_plate_siRNA$Symbol)[j],ncol(Count))),levels = c("NC",unique(Meta_plate_siRNA$Symbol)[j]))
+    myCounts<-cbind(Count_NC,Count)
+    colData<-data.frame(row.names = colnames(myCounts),condition)
+    batch=as.factor(c(Meta_plate_NC$Plate_rep,Meta$Plate_rep))
+    colData$batch <- batch
+    dds<-DESeqDataSetFromMatrix(myCounts,colData = colData,design = ~batch+condition)
+    dds<-estimateSizeFactors(dds)
+    dds<-DESeq(dds)
+    res=results(dds,contrast = c("condition",unique(Meta_plate_siRNA$Symbol)[j],"NC"))
+    write.csv(res,file = paste0(Dir,"/",unique(Meta_UMI_all_3$Plate)[i],"_",unique(Meta_plate_siRNA$Symbol)[j],"_DESeq2_All.csv"))
+    FC[,k]<-res$log2FoldChange
+    pvalue[,k]<-res$pvalue
+    DEG<-subset(res,pvalue<0.05 & abs(log2FoldChange)>log2(1.5))
+    write.csv(DEG,file = paste0(Dir,"/",unique(Meta_UMI_all_3$Plate)[i],"_",unique(Meta_plate_siRNA$Symbol)[j],"_DESeq2_DEG.csv"))
+    DEG_num<-c(DEG_num,nrow(DEG))
+    KD_Gene<-c(KD_Gene,unique(Meta_plate_siRNA$Symbol)[j])
+    Plate_1<-c(Plate_1,unique(Meta_UMI_all_3$Plate)[i])
+    Rep_num<-c(Rep_num,nrow(Meta))
+    NC_num<-c(NC_num,nrow(Meta_plate_NC))
+    Treatment<-c(Treatment,unique(Meta$Treatment))
+    log2_FC<-c(log2_FC,res[unique(Meta_plate_siRNA$Symbol)[j],]$log2FoldChange)
+    k=k+1
+    print(i)
+    print(j)
+  }
+}
+KD_info<-data.frame(KD_Gene=KD_Gene,Plate=Plate_1,Num_replicates=Rep_num,Num_NC=NC_num,DEG_num=DEG_num,log2_FC=log2_FC)
+
+FC<-FC[,1:8553]
+pvalue<-pvalue[,1:8553]
+rownames(FC)<-rownames(Gene_UMI_count_2)
+colnames(FC)<-KD_Gene
+rownames(pvalue)<-rownames(Gene_UMI_count_2)
+colnames(pvalue)<-KD_Gene
+write.csv(FC,"20250802-2-DESeq2-FC.csv")
+write.csv(pvalue,"20250802-3-DESeq2-pvalue.csv")
+KD_info$KD_efficiency<-(1-2^KD_info$log2_FC)*100
+write.csv(KD_info,"20250802-1-KD_information.csv",row.names = F)
+```
+

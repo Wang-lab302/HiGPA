@@ -1,0 +1,21 @@
+```{r}
+KD_info_DEG_100_KD_30<-KD_info[KD_info$DEG_num>=100&KD_info$KD_efficiency>=30,]
+FC_DEG_100_KD_30<-FC[,KD_info$DEG_num>=100&KD_info$KD_efficiency>=30]
+
+DEG_all<-matrix(0,18747, 8553)
+for (i in 1:18747) {
+  for (j in 1:8553) {
+    if (!is.na(FC[i,j]) && !is.na(pvalue[i,j]) && abs(FC[i,j]) >= log2(1.5) && pvalue[i,j] < 0.05) {
+  DEG_all[i,j] <- 1
+  } else {
+  DEG_all[i,j] <- 0
+  }
+    }
+  }
+rownames(DEG_all)<-rownames(FC)
+colnames(DEG_all)<-colnames(FC)
+dup_names <- colnames(FC_DEG_100_KD_30)[duplicated(colnames(FC_DEG_100_KD_30)) | duplicated(colnames(FC_DEG_100_KD_30), fromLast = TRUE)]
+FC_DEG_100_KD_30_deduplicate<-FC_DEG_100_KD_30[, !(colnames(FC_DEG_100_KD_30) %in% dup_names)]
+DEG_100_KD_30_deduplicate<-DEG_all[,colnames(FC_DEG_100_KD_30_deduplicate)]
+```
+

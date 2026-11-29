@@ -1,0 +1,525 @@
+```{r}
+Top_DEG_100<-c()
+for (i in 1:ncol(FC_DEG_100_KD_30)) {
+  abs_values <- abs(FC_DEG_100_KD_30[, i])
+  top_indices <- order(abs_values, decreasing = TRUE)[1:100]
+  top_gene_names <- rownames(FC_DEG_100_KD_30)[top_indices] 
+  Top_DEG_100 <- c(Top_DEG_100,top_gene_names)
+}
+Top_DEG_100<-unique(Top_DEG_100)
+gene_diff_counts <- rowSums(DEG_all)
+selected_genes <- names(which(gene_diff_counts >= 50))
+gene_var <- apply(Gene_UMI_count_2, 1, var) 
+threshold <- quantile(gene_var, 0.5) 
+high_var_genes <- names(gene_var[gene_var >= threshold])
+HVG<-intersect(intersect(selected_genes,Top_DEG_100),high_var_genes)
+library(VennDiagram)
+list_genes <- list(DEG_50   = selected_genes,Top_FC_100= Top_DEG_100,CV_50    = high_var_genes)
+venn.diagram(x=list_genes, filename = "20250901-1_HVG_Venn.tiff", height = 500, width = 500,resolution =600, imagetype="tiff", col="transparent", fill=c("cornflowerblue","yellow","darkorchid1"), alpha = 0.50, cex=0.12, cat.cex=0.1,margin = 0.07,fontsize=3)
+
+library(gplots)
+breaks<-c(-5,-4,-2,seq(-1,1,0.1),2,4,5)
+heatmap.2(FC_DEG_100_KD_30_deduplicate_GAPDH_HVG, dendrogram = "both", trace = "none", col = rev(colorRampPalette(c("firebrick3","white", "navy" ))(26)), main = "Heatmap for FC_DEG_100_KD_30 ", key = TRUE,breaks = breaks,labRow=NULL,labCol = NULL)
+
+library(corrplot)
+hvg_matrix_cor<-cor(FC_DEG_100_KD_30_deduplicate_GAPDH_HVG)
+Cor_hvg_matrix<-corrplot(hvg_matrix_cor,order = "hclust",method = "color",  tl.pos = "n", tl.col = '#333333', is.corr = TRUE,cl.lim = c(-1, 1), cl.cex = 0.8, mar = c(0, 0, 2, 0), cl.pos = "r",cl.ratio = 0.12,col= colorRampPalette(c("#2166AC",  "#67A9CF","#D1E5F0","#F7F7F7", "#F4A460","#FF4500","#B2182B"))(200))
+
+corrplot(Cor_hvg_matrix$corr[4925:4945,4925:4945],method = "color", tl.cex = 0.6, tl.col = 'black',col=colorRampPalette(c("#2166AC",  "#67A9CF","#D1E5F0","#F7F7F7", "#F4A460","#FF4500","#B2182B"))(200),is.corr = T)
+
+FC_DEG_100_KD_30[is.na(FC_DEG_100_KD_30)] <- 0
+
+hvg_matrix<-t(FC_DEG_100_KD_30[HVG,])
+hvg_matrix<-scale(hvg_matrix)
+pca_result <- prcomp(hvg_matrix, center = FALSE, scale. = FALSE)
+plot(pca_result, type = "l")
+pcs <- pca_result$x[, 1:5]
+
+library(Rtsne)
+library(dplyr)
+set.seed(123)
+tsne_result <- Rtsne(pcs, dims = 2, perplexity = 30)
+
+tsne_df <- data.frame(tSNE1 = tsne_result$Y[,1],tSNE2 = tsne_result$Y[,2],Perturbation = colnames(FC_DEG_100_KD_30))
+km_result_tsne <- kmeans(tsne_df[,1:2], centers = 100, nstart = 25)
+set.seed(123)
+tsne_df$Cluster <- as.factor(km_result_tsne$cluster)
+tsne_df$KD_Gene<-colnames(FC_DEG_100_KD_30_deduplicate_GAPDH_HVG)
+rownames(tsne_df)<-c(colnames(FC_DEG_100_KD_30_deduplicate_GAPDH_HVG)[1:8119],paste0(colnames(FC_DEG_100_KD_30_deduplicate_GAPDH_HVG)[8120:8135],"_",rep(1:16)))
+
+CORUM<-read.csv("20250917-corum_humanComplexes.csv",header = T)
+KD_genes <- colnames(FC_DEG_100_KD_30_deduplicate)
+CORUM_1<-CORUM[CORUM$subunits_gene_name%in%KD_genes,]
+
+library(dplyr)
+CORUM_grouped <- CORUM %>%group_by(complex_name) %>%summarise(members = list(subunits_gene_name),total_members = first(Count_of.Gene_for_Complex)  )
+CORUM_filtered <- CORUM_grouped %>%rowwise() %>%
+  mutate(KD_members = list(intersect(members, KD_genes)),KD_count = length(KD_members),KD_ratio = KD_count / total_members  ) %>%ungroup() %>%filter(KD_ratio >= 2/3)
+CORUM_retained <- CORUM %>%semi_join(CORUM_filtered, by = "complex_name") %>%filter(subunits_gene_name %in% KD_genes)
+write.csv(CORUM_retained,"20250919-2-CORUM_retained_KD_2_3.csv",row.names = F)
+CORUM_retained<-read.csv("20250919-2-CORUM_retained_KD_2_3.csv",header = T)
+
+library(dplyr)
+gene_to_complex <- CORUM %>%select(subunits_gene_name, complex_name) %>%distinct()
+cluster_annot <- tsne_df %>% left_join(CORUM_retained, by = c("KD_Gene" = "subunits_gene_name"))
+complex_per_cluster <- cluster_annot %>%group_by(Cluster, complex_name) %>% summarise(genes_in_cluster = n_distinct(KD_Gene),.groups = "drop") %>%left_join(CORUM_retained %>%group_by(complex_name) %>%summarise(total_genes = n_distinct(subunits_gene_name), .groups = "drop"),by = "complex_name"  ) %>%  mutate(    coverage_ratio = genes_in_cluster / total_genes)
+dominant_complex <- complex_per_cluster %>% group_by(Cluster) %>%
+  slice_max(order_by = coverage_ratio, n = 1, with_ties = TRUE) %>%  filter(coverage_ratio >= 0.3) %>%arrange(desc(coverage_ratio))
+dominant_complex <- complex_per_cluster %>% group_by(Cluster) %>%slice_max(order_by = coverage_ratio, n = 1, with_ties = TRUE) %>% filter(n() == 1) %>% ungroup()
+
+CORUM_info<-read.csv("20250922-1-tsne-k-100-result_1.csv",header = T)
+tsne_df$Complex<-CORUM_info$Complex
+tsne_df$Complex_logic<-CORUM_info$Complex_1
+tsne_df$Gene_in_complex<-CORUM_info$Gene_in_complex
+library(ggplot2)
+library(ggrepel)
+library(dplyr)
+ggplot(tsne_df, aes(color = Gene_in_complex,x = tSNE1, y = tSNE2)) +
+  geom_point( size = 0.8, alpha = 0.8) +
+  ggrepel::geom_text_repel(
+    data = tsne_df %>% dplyr::filter(Complex_logic == "Yes"),
+    aes(label = Complex),
+    size =1.5,
+    box.padding = 0.4,
+    point.padding = 0.3,
+    segment.color = "grey50",
+    max.overlaps = 100,
+    color="#222222"
+  ) +
+  scale_color_manual(values = c("No" = "#BFD7EA", "Yes" = "#1B6B73")) +
+  theme_classic()  +
+  labs(
+    title = "t-SNE Plot Annotated by Complex Membership",
+    x = "t-SNE 1",
+    y = "t-SNE 2"
+  )
+
+
+library(ggrepel)
+tsne_df[tsne_df$Cluster==86,]%>%ggplot(aes(x = tSNE1, y = tSNE2,color=Complex_logic))+geom_point(size=6,alpha=0.8)+theme_classic()+scale_color_manual(values = c('#BFD7EA', '#1B6B73'))+scale_fill_manual(values = c('#BFD7EA', '#1B6B73'))+labs(title = "TSNE of Cluster 86")+geom_text_repel(aes(label=KD_Gene),color="black",size=3)
+
+library(venn)
+library(RColorBrewer)
+XAB_IK<-list("XAB2"=rownames(DEG_100_KD_30_deduplicate[which(DEG_100_KD_30_deduplicate[,"XAB2"]==1),]),"IK"=rownames(DEG_100_KD_30_deduplicate[which(DEG_100_KD_30_deduplicate[,"IK"]==1),]))
+venn(XAB_IK,zcolor=c("#6BAED6","#FDBE85"),  opacity = 0.5,box = F, ilcs = 0.8, sncs = 1,counts = TRUE)
+XAB_AQR<-list("XAB2"=rownames(DEG_100_KD_30_deduplicate[which(DEG_100_KD_30_deduplicate[,"XAB2"]==1),]),"AQR"=rownames(DEG_100_KD_30_deduplicate[which(DEG_100_KD_30_deduplicate[,"AQR"]==1),]))
+venn(XAB_AQR,zcolor=brewer.pal(3, "Pastel2")[c(1,3)],  opacity = 0.5,box = F, ilcs = 0.8, sncs = 1,counts = TRUE)
+ggscatter(as.data.frame(FC_DEG_100_KD_30_deduplicate[which(rowSums(DEG_100_KD_30_deduplicate[,c("XAB2","IK")])>=2),c("XAB2","IK")]), x = "XAB2", y = "IK", add = "reg.line",color="#B8C7D9",size = 2,alpha=1) +stat_cor(aes(label = paste(after_stat(r.label),after_stat(p.label),sep = "~`,`~")),label.x = -5,label.y = 2)
+ggscatter(as.data.frame(FC_DEG_100_KD_30_deduplicate[which(rowSums(DEG_100_KD_30_deduplicate[,c("AQR","XAB2")])>=2),c("AQR","XAB2")]), x = "AQR", y = "XAB2", add = "reg.line",color="#BDBDBD",size = 2,alpha=0.4) +stat_cor(aes(label = paste(after_stat(r.label),after_stat(p.label),sep = "~`,`~")),label.x = -5,label.y = 2)
+
+
+library(tidyverse)
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(msigdbr)
+library(dplyr)
+
+up_degs_list   <- list()
+down_degs_list <- list()
+all_degs_list  <- list() 
+all_genes<-rownames(FC_DEG_100_KD_30_deduplicate)
+KD_Genes<-colnames(FC_DEG_100_KD_30_deduplicate)
+for (kd in KD_Genes) {
+    fc_vec  <- FC_DEG_100_KD_30_deduplicate[,  kd]
+    deg_vec <- DEG_100_KD_30_deduplicate[, kd]
+    all_sig  <- all_genes[deg_vec == 1]
+    up_genes <- all_genes[deg_vec == 1 & fc_vec > 0]
+    dn_genes <- all_genes[deg_vec == 1 & fc_vec < 0]
+    if (length(all_sig)  > 0) all_degs_list[[kd]]  <- all_sig
+    if (length(up_genes) > 0) up_degs_list[[kd]]   <- up_genes
+    if (length(dn_genes) > 0) down_degs_list[[kd]] <- dn_genes
+}
+deg_counts <- sapply(all_degs_list, length)
+up_counts   <- sapply(up_degs_list,   length)
+down_counts <- sapply(down_degs_list, length)
+up_degs_df <- bind_rows(
+    lapply(names(up_degs_list), function(kd) {
+        data.frame(KD_gene=kd,gene=up_degs_list[[kd]],n_up_degs=length(up_degs_list[[kd]]), stringsAsFactors = FALSE )}))
+down_degs_df <- bind_rows(
+    lapply(names(down_degs_list), function(kd) {
+        data.frame(KD_gene=kd,gene=down_degs_list[[kd]],n_down_degs=length(down_degs_list[[kd]]),stringsAsFactors = FALSE)}))
+
+symbol_to_entrez <- bitr(geneID   = all_genes, fromType = "SYMBOL",toType   = "ENTREZID",OrgDb    = org.Hs.eg.db  )
+symbol_map <- setNames(symbol_to_entrez$ENTREZID,symbol_to_entrez$SYMBOL)
+symbols_to_entrez <- function(gene_symbols, map=symbol_map) {
+    entrez <- map[gene_symbols]
+    entrez <- entrez[!is.na(entrez)]
+    return(unique(entrez))
+}
+all_degs_entrez  <- lapply(all_degs_list,  symbols_to_entrez)
+up_degs_entrez   <- lapply(up_degs_list,   symbols_to_entrez)
+down_degs_entrez <- lapply(down_degs_list, symbols_to_entrez)
+pathway_results_list <- list()
+n_kds  <- length(all_degs_entrez)
+for (i in seq_along(all_degs_entrez)) {
+    kd       <- names(all_degs_entrez)[i]
+    entrez_ids <- all_degs_entrez[[kd]]
+    if (i %% 200 == 0 || i == 1) {
+        cat(sprintf("  [%d/%d] %s (%d genes → %d Entrez)\n",
+                    i, n_kds, kd,
+                    length(all_degs_list[[kd]]),
+                    length(entrez_ids)))}
+    if (length(entrez_ids) < 5) next
+    tryCatch({
+        kegg_res <- enrichKEGG(gene= entrez_ids, organism="hsa",pvalueCutoff=1.0,qvalueCutoff =1.0,minGSSize=10,maxGSSize=500)
+        kegg_res<-kegg_res[kegg_res$pvalue < 0.01, ]
+        if (!is.null(kegg_res) &&
+            nrow(as.data.frame(kegg_res)) > 0) {
+            df               <- as.data.frame(kegg_res)
+            df$KD_gene       <- kd
+            df$n_all_degs    <- length(all_degs_list[[kd]])
+            df$n_up_degs     <- length(up_degs_list[[kd]])
+            df$n_dn_degs     <- length(down_degs_list[[kd]])
+            df$geneSymbols <- sapply(
+                df$geneID,
+                function(ids) {
+                    id_vec <- strsplit(ids, "/")[[1]]
+                    syms   <- symbol_to_entrez$SYMBOL[
+                        symbol_to_entrez$ENTREZID %in% id_vec]
+                    paste(syms, collapse="/")})
+            pathway_results_list[[kd]] <- df}}, error = function(e) {
+        if (length(pathway_results_list) < 5) {
+            cat(sprintf("  Warning KD %s: %s\n",kd, conditionMessage(e)))}})}
+
+cat("\nKDs with significant pathways:",
+    length(pathway_results_list), "\n")
+if (length(pathway_results_list) > 0) {
+    all_pathways_df <- bind_rows(pathway_results_list)
+    cat("Total KD-pathway pairs:", nrow(all_pathways_df), "\n")
+    cat("Unique pathways       :",n_distinct(all_pathways_df$Description), "\n")
+    write.csv(all_pathways_df,
+              "nmf_results/20260528-1_significant_KEGG_pathways.csv",
+              row.names=FALSE)
+    cat("Saved: 20260528-1_significant_KEGG_pathways.csv\n")
+    cat("\nTop pathways found:\n")
+    all_pathways_df %>%
+        count(Description, sort=TRUE) %>%
+        head(10) %>%
+        print()
+
+} else {
+    cat("WARNING: No significant pathways found!\n")
+    cat("Check: 1. organism parameter (hsa vs mmu)\n")
+    cat("       2. gene symbols are human/mouse\n")
+    cat("       3. DEG cutoff may be too strict\n")
+}
+
+
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(dplyr)
+library(tibble)
+library(purrr)
+gene_map <- bitr(all_genes,fromType = "SYMBOL",toType = "ENTREZID",OrgDb = org.Hs.eg.db)
+gene_map <- gene_map %>%distinct(SYMBOL, .keep_all = TRUE)
+FC_mat <- FC_DEG_100_KD_30_deduplicate[gene_map$SYMBOL,]
+rownames(FC_mat) <- gene_map$ENTREZID
+gsea_list <- list()
+nes_list <- list()
+for(i in seq_len(ncol(FC_mat))) {
+  sample_name <- colnames(FC_mat)[i]
+  cat("Processing:",i, "/", ncol(FC_mat),"|",sample_name,"\n")
+  geneList <- FC_mat[, i]
+  names(geneList) <- rownames(FC_mat)
+  geneList <- sort(geneList, decreasing = TRUE)
+  if(length(geneList) < 50) {
+        cat("Skipped: too few genes\n")
+        next }
+    kk <- tryCatch({
+        gseKEGG(geneList= geneList,organism= "hsa",minGSSize= 10,maxGSSize= 500,pvalueCutoff= 1,verbose= FALSE)
+    }, error = function(e) {
+        cat( "ERROR at i =",i, "|",sample_name,"\n")
+        cat(e$message, "\n")
+        return(NULL) })
+    if(is.null(kk)) next
+    if (nrow(kk@result) == 0) {
+        cat("No enriched pathways\n")
+        next}
+    gsea_list[[sample_name]] <- kk
+    res <- as.data.frame(kk@result)[, c("ID", "NES")]
+    colnames(res)[2] <- sample_name
+    nes_list[[sample_name]] <- res
+    cat("Finished:", sample_name, "\n")}
+length(gsea_list)
+NES_mat <- reduce(nes_list,full_join,by = "ID")
+NES_df <- as.data.frame(NES_mat)
+rownames(NES_df) <- NES_df$ID
+NES_df$ID <- NULL
+NES_df[is.na(NES_df)] <- 0
+
+library(KEGGREST)
+library(dplyr)
+pathway_ids<-rownames(NES_df)
+hsa_pathways <- keggList("pathway", "hsa")
+pathway_lookup <- data.frame(
+  pathway_id  = sub("^path:", "", names(hsa_pathways)),
+  description = sub(" - Homo sapiens \\(human\\)$", "", as.character(hsa_pathways)),
+  stringsAsFactors = FALSE)
+brite_lines <- unlist(strsplit(keggGet("br:hsa00001")[[1]], "\n", fixed = TRUE))
+parse_kegg_brite_text <- function(lines) {
+  results  <- list()
+  category    <- NA_character_
+  subcategory <- NA_character_
+  for (line in lines) {
+    prefix <- substr(line, 1, 1)
+    if (prefix == "A") {
+      category    <- gsub("<[^>]+>", "", sub("^A", "", line))
+      category    <- trimws(category)
+      subcategory <- NA_character_
+    } else if (prefix == "B") {
+      subcategory <- trimws(sub("^B", "", line))
+    } else if (prefix == "C") {
+      content <- trimws(sub("^C", "", line))
+      pw_num  <- sub("^(\\d+).*", "\\1", content)
+      pw_id   <- paste0("hsa", pw_num)
+      if (!is.na(category) && !is.na(subcategory) && nchar(pw_num) > 0) {
+        results[[length(results) + 1]] <- data.frame(
+          pathway_id  = pw_id,
+          category    = category,
+          subcategory = subcategory,
+          stringsAsFactors = FALSE)}}}
+  bind_rows(results)}
+kegg_hierarchy <- parse_kegg_brite_text(brite_lines)
+kegg_anno <- kegg_hierarchy %>%left_join(pathway_lookup, by = "pathway_id") %>%distinct(pathway_id, .keep_all = TRUE) 
+kegg_anno_filtered <- data.frame(pathway_id = pathway_ids,stringsAsFactors = FALSE) %>%left_join(kegg_anno, by = "pathway_id")
+missing_anno <- filter(kegg_anno_filtered, is.na(category))
+kegg_anno_filtered[kegg_anno_filtered$pathway_id%in%missing_anno$pathway_id,]$category=rep("09100 Metabolism",7)
+kegg_anno_filtered[kegg_anno_filtered$pathway_id%in%missing_anno$pathway_id,]$subcategory=rep("09100 Global and overview maps",7)
+kegg_anno_filtered[kegg_anno_filtered$pathway_id%in%missing_anno$pathway_id,]$description=c("Fatty acid metabolism","Biosynthesis of cofactors","2-Oxocarboxylic acid metabolism","Biosynthesis of amino acids","Carbon metabolism","Nucleotide metabolism","Biosynthesis of nucleotide sugars")
+
+library(pheatmap)
+library(RColorBrewer)
+library(dplyr)
+library(tibble)
+mat <- as.matrix(NES_df)
+col_fun <- colorRampPalette(c("#006837","#66bd63","white","#f46d43","#a50026"))(100)
+row_anno_df <- kegg_anno_filtered %>%column_to_rownames("pathway_id") %>%.[rownames(mat), , drop = FALSE]
+ann_category <- data.frame(Category = row_anno_df$category)
+rownames(ann_category) <- rownames(row_anno_df)
+cats <- unique(na.omit(ann_category$Category))
+cat_colors <- setNames(colorRampPalette(brewer.pal(8, "Set2"))(length(cats)),cats)
+ann_colors_cat <- list(Category = cat_colors)
+breaks <- seq(-3, 3, length.out = 101)
+n_left  <- 40
+n_mid   <- 20
+n_right <- 40
+col_left  <- colorRampPalette(c("#006837", "white"))(n_left)
+col_mid   <- rep("white", n_mid)
+col_right <- colorRampPalette(c("white", "#a50026"))(n_right)
+col_fun <- c(col_left, col_mid, col_right)
+ann_subcategory <- data.frame(Subcategory = row_anno_df$subcategory)
+rownames(ann_subcategory) <- rownames(row_anno_df)
+subcats <- unique(na.omit(row_anno_df$subcategory))
+n_subcats <- length(subcats)
+subcat_palette <- colorRampPalette(c(
+    brewer.pal(8, "Set1"),
+    brewer.pal(8, "Set2"),
+    brewer.pal(8, "Set3"),
+    brewer.pal(8, "Dark2"),
+    brewer.pal(8, "Paired"),
+    brewer.pal(9, "Pastel1")))(n_subcats)
+subcat_colors <- setNames(subcat_palette, subcats)
+ann_colors_sub <- list(Subcategory = subcat_colors)
+
+Unknown_Gene<-read.csv("20250925-1-Unknown_GO_Gene_list.csv",header = T)
+Unknown_Gene <- unique(Unknown_Gene$Unknown_Gene_GO)
+ann_col <- data.frame(Gene_Class = ifelse(colnames(mat) %in% Unknown_Gene,"Unknown","Known"))
+rownames(ann_col) <- colnames(mat)
+ann_colors_col <- list(Gene_Class = c(Known = "#1B9E77",Unknown = "#BDBDBD"))
+ann_colors <- c(ann_colors_sub,ann_colors_col)
+p2<-pheatmap(mat,color = col_fun,breaks = breaks,annotation_row = ann_subcategory,annotation_col = ann_col,annotation_colors = ann_colors,show_rownames = FALSE,show_colnames = FALSE,fontsize = 4,cluster_rows = TRUE,cluster_cols = TRUE,main = "KEGG NES - Subcategory",annotation_names_row = FALSE,annotation_names_col = TRUE,cutree_cols = 10,cutree_rows = 8)
+
+KD_corr_pathways <-cor(as.matrix(mat),method = "pearson")
+hc_pathway  <- hclust(as.dist(1 - KD_corr_pathways), method="ward.D2")
+row_order <- hc_pathway$order
+ordered_genes <- rownames(KD_corr_pathways)[row_order]
+plot(hc_pathway,labels = FALSE,hang = -1,main = "Hierarchical Clustering of KD Genes")
+rect.hclust(hc_pathway, k = 200, border = rainbow(200))
+cl <- cutree(hc_pathway, k = 200)
+ord <- hc_pathway$order
+cl_ord <- cl[ord]
+hcut <- sort(hc_pathway$height, decreasing = TRUE)[20]
+ypos <- hcut * 1.05
+xpos <- tapply(seq_along(cl_ord), cl_ord, mean)
+text(x = xpos,y = ypos,labels = paste0("C", names(xpos)),cex = 0.4,font = 0.2, col = "red")
+anno <- data.frame(Program = KD_assign$dominant_program,row.names = KD_assign$knockdown)
+prog_cols <- setNames(brewer.pal(k, "Set2"),paste0("Program_", 1:k))
+break_min <- 0.0
+break_max <- 0.7
+my_cols <- colorRampPalette(c("navy","#2166AC", "#67A9CF", "#FFFACD", "#FFF68F", "#FFFF00")
+)(100)
+P3<-pheatmap(KD_corr_pathways,color = my_cols,breaks= seq(0.0, 0.8, length.out = 101),cluster_rows  = hc_pathway,annotation_col =ann_col ,cluster_cols  = hc_pathway,show_rownames = FALSE,show_colnames = FALSE,main          = "KD Pairwise Pearson Correlation\n(NES for KEGG pathway)",border_color = NA,legend_breaks = seq(0.0, 0.8, by = 0.1))
+
+library(clusterProfiler)
+library(org.Hs.eg.db)
+library(dplyr)
+col_cluster_df$Gene <- rownames(col_cluster_df)
+clusters <- sort(unique(col_cluster_df$Col_Cluster))
+
+kegg_results <- list()
+for(cl in clusters){
+  message("Processing cluster ", cl)
+  genes <- col_cluster_df %>%filter(Col_Cluster == cl) %>%pull(Gene)
+  gene_df <- bitr(genes,fromType = "SYMBOL",toType = "ENTREZID",OrgDb = org.Hs.eg.db)
+  if(nrow(gene_df) < 5){
+    message("Skipping cluster ", cl, ": too few mapped genes")
+    next}
+  ekegg <- enrichKEGG(gene = unique(gene_df$ENTREZID),organism = "hsa",pvalueCutoff = 0.05,qvalueCutoff = 0.05)
+  if(is.null(ekegg) || nrow(as.data.frame(ekegg)) == 0){
+    message("No significant KEGG pathways for cluster ", cl)
+    next}
+  res <- as.data.frame(ekegg)
+  res_sig <- res %>%filter(p.adjust < 0.05)
+  if(nrow(res_sig) > 0){
+    write.csv(res_sig,paste0("Cluster_", cl, "_KEGG.csv"),row.names = FALSE)
+    kegg_results[[paste0("Cluster_", cl)]] <- res_sig
+  }
+}
+
+all_kegg <- bind_rows(lapply(names(kegg_results), function(x){cbind(Cluster = x, kegg_results[[x]])}))
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(forcats)
+cluster_mat<- kegg_rowcluster %>%count(Cluster, Row_Cluster, name = "n") %>%
+  pivot_wider(names_from = Row_Cluster,values_from = n,values_fill = 0)
+cluster2_row5 <- all_kegg %>%merge(row_info[, c("Pathway", "Row_Cluster")],by.x = "ID",by.y = "Pathway") %>%subset(Cluster == "Cluster_2" & Row_Cluster == 5) %>%.[, c("ID", "Description", "category", "subcategory","pvalue", "Count")]
+cluster2_row5 <- cluster2_row5 %>%mutate(negLogP = -log10(pvalue),Description = fct_reorder(Description,pvalue,.desc = F))
+ggplot(cluster2_row5,aes(x = negLogP,y = Description)) +
+  geom_point(aes(size = Count,color = negLogP) ) +scale_color_gradientn(colours = colorRampPalette(c("yellow", "orange", "red"))(100)) +
+  labs(x = expression(-log[10](pvalue)),y = NULL,size = "Count",color = expression(-log[10](pvalue)),title = "13 Cluster 2 - Row Cluster 5 KEGG Pathways") +theme_bw() +theme(axis.text.y = element_text(size = 8),plot.title = element_text(hjust = 1) )
+mat_ordered_cluster2_row5<-mat_ordered[cluster2_row5$ID,col_info[col_info$Col_Cluster==2,]$Gene]
+mat_ordered_cluster2_row5<-mat_ordered[row_info[row_info$Row_Cluster==5,]$Pathway,col_info[col_info$Col_Cluster==2,]$Gene]
+ann_subcategory_sub <- ann_subcategory[rownames(mat_ordered_cluster2_row5),,drop = FALSE]
+ann_col_sub <- ann_col[colnames(mat_ordered_cluster2_row5),,drop = FALSE]
+pheatmap(mat_ordered_cluster2_row5[cluster2_row5$ID,],color = col_fun,breaks = breaks,annotation_col = ann_col_sub,annotation_colors = ann_colors,cluster_rows = FALSE,cluster_cols = FALSE,show_rownames = TRUE,show_colnames = FALSE,fontsize = 4,main = "Cluster_2 × Row_Cluster_5",annotation_names_row = FALSE,annotation_names_col = TRUE,border_color=NA)
+KD_genes_MAPK <- bitr(unlist(strsplit(
+    all_kegg$geneID[all_kegg$Cluster == "Cluster_2" &all_kegg$Description == "MAPK signaling pathway"],"/")),fromType = "ENTREZID",toType = "SYMBOL",OrgDb = org.Hs.eg.db)$SYMBOL
+
+cluster2_row5_13_pathway_1<-mat_ordered_cluster2_row5[cluster2_row5$ID,]
+rownames(cluster2_row5_13_pathway_1)<-cluster2_row5$Description
+ann_col_sub2 <- ann_col[colnames(cluster2_row5_13_pathway_1),,drop = FALSE]
+pheatmap(cluster2_row5_13_pathway_1,color = col_fun,breaks = breaks,annotation_col = ann_col_sub2,annotation_colors = ann_colors,cluster_rows = FALSE,cluster_cols = FALSE,show_rownames = T,show_colnames = F,fontsize = 6,main = "Cluster_2 × Row_Cluster_5",annotation_names_row = FALSE,annotation_names_col = TRUE,border_color=NA)
+cluster2_row5_13_pathway<-mat_ordered_cluster2_row5[cluster2_row5$ID,KD_genes_MAPK]
+rownames(cluster2_row5_13_pathway)<-cluster2_row5$Description
+ann_col_sub2 <- ann_col[colnames(cluster2_row5_13_pathway),,drop = FALSE]
+pheatmap(cluster2_row5_13_pathway,color = col_fun,breaks = breaks,annotation_col = ann_col_sub2,annotation_colors = ann_colors,cluster_rows = FALSE,cluster_cols = FALSE,show_rownames = TRUE,show_colnames = T,fontsize = 6,main = "Cluster_2 × Row_Cluster_5",annotation_names_row = FALSE,annotation_names_col = TRUE,border_color=NA)
+
+KD_genes_Ras <- bitr(unlist(strsplit(
+    all_kegg$geneID[all_kegg$Cluster == "Cluster_2" &all_kegg$Description == "Ras signaling pathway"],"/")),fromType = "ENTREZID",toType = "SYMBOL",OrgDb = org.Hs.eg.db)$SYMBOL
+
+cluster3_row5 <- all_kegg %>%merge(row_info[, c("Pathway", "Row_Cluster")],by.x = "ID",by.y = "Pathway") %>%subset(Cluster == "Cluster_3" & Row_Cluster == 5) %>%.[, c("ID", "Description", "category", "subcategory","p.adjust", "Count")]
+mat_ordered_cluster3_row5<-mat_ordered[cluster3_row5$ID,col_info[col_info$Col_Cluster==3,]$Gene]
+ann_subcategory_sub <- ann_subcategory[rownames(mat_ordered_cluster3_row5),,drop = FALSE]
+ann_col_sub <- ann_col[colnames(mat_ordered_cluster3_row5),,drop = FALSE]
+pheatmap(mat_ordered_cluster3_row5,color = col_fun,breaks = breaks,annotation_row = ann_subcategory_sub,annotation_col = ann_col_sub,annotation_colors = ann_colors,cluster_rows = FALSE,cluster_cols = FALSE,show_rownames = TRUE,show_colnames = FALSE,fontsize = 4,main = "Cluster_3 × Row_Cluster_5",annotation_names_row = FALSE,annotation_names_col = TRUE)
+cluster9_row5 <- all_kegg %>%merge(row_info[, c("Pathway", "Row_Cluster")],by.x = "ID",by.y = "Pathway") %>%subset(Cluster == "Cluster_9" & Row_Cluster == 5) %>%.[, c("ID", "Description", "category", "subcategory","p.adjust", "Count")]
+mat_ordered_cluster9_row5<-mat_ordered[cluster9_row5$ID,col_info[col_info$Col_Cluster==9,]$Gene]
+rownames(mat_ordered_cluster9_row5)<-cluster9_row5$Description
+ann_subcategory_sub <- ann_subcategory[rownames(mat_ordered_cluster9_row5),,drop = FALSE]
+ann_col_sub <- ann_col[colnames(mat_ordered_cluster9_row5),,drop = FALSE]
+pheatmap(mat_ordered_cluster9_row5,color = col_fun,breaks = breaks,annotation_row = ann_subcategory_sub,annotation_col = ann_col_sub,annotation_colors = ann_colors,cluster_rows = FALSE,cluster_cols = FALSE,show_rownames = TRUE,show_colnames = FALSE,fontsize = 4,main = "Cluster_9 × Row_Cluster_5",annotation_names_row = FALSE,annotation_names_col = TRUE)
+
+KD_genes_TGF <- bitr(unlist(strsplit(
+    all_kegg$geneID[all_kegg$Cluster == "Cluster_9" &all_kegg$Description == "TGF-beta signaling pathway"],"/")),fromType = "ENTREZID",toType = "SYMBOL",OrgDb = org.Hs.eg.db)$SYMBOL
+col_labels <- ifelse(colnames(mat_ordered_cluster9_row5) %in% KD_genes_TGF,colnames(mat_ordered_cluster9_row5),"")
+
+pheatmap(mat_ordered_cluster9_row5,color = col_fun,breaks = breaks,annotation_row = ann_subcategory_sub,annotation_col = ann_col_sub,annotation_colors = ann_colors,cluster_rows = FALSE,cluster_cols = FALSE,show_rownames = TRUE,show_colnames = T,fontsize = 4,main = "Cluster_9 × Row_Cluster_5",annotation_names_row = T,annotation_names_col = TRUE, labels_col = col_labels)
+
+pheatmap(mat_ordered_cluster9_row5[,KD_genes_TGF],color = col_fun,breaks = breaks,annotation_col = ann_col_sub,annotation_colors = ann_colors,cluster_rows = FALSE,cluster_cols = FALSE,show_rownames = TRUE,show_colnames = T,fontsize = 4,main = "Cluster_9 × Row_Cluster_5",annotation_names_row = FALSE,annotation_names_col = TRUE,border_color = NA)
+
+
+library(ggplot2)
+cluster9_row5_6KEGG_pathway <- all_kegg %>%filter(ID %in% rownames(mat_ordered_cluster9_row5),Cluster == "Cluster_9") %>%arrange(-pvalue) %>%mutate(Description = factor(Description,levels = rev(Description)))
+
+ggplot(cluster9_row5_6KEGG_pathway,aes(x=-log10(pvalue),y=Description))+geom_point(aes(size=Count,color=-log10(pvalue)))+labs(x="-log10(Pvalue)",y="KEGG Pathway",title="KEGG Pathways ") +scale_color_gradientn(colours = colorRampPalette(c("yellow", "orange", "red"))(100))+theme_bw()
+
+
+cls_pathway <- cutree(hc_pathway, k=200)
+genes_k27<- names(cls_pathway)[cls_pathway == 27]
+gene_df <- bitr(genes_k27,fromType = "SYMBOL",toType = "ENTREZID",OrgDb = org.Hs.eg.db)
+k27_KEGG <- enrichKEGG(gene = unique(gene_df$ENTREZID),organism = "hsa",pvalueCutoff = 0.05,qvalueCutoff = 0.05)
+genes_k27_ordered <- intersect(ordered_genes, genes_k27)
+KD_corr_pathways_k27<- KD_corr_pathways[genes_k27_ordered, genes_k27_ordered]
+ann_colors_col <- list(Gene_Class = c(Known = "#1B9E77",Unknown = "#BDBDBD"))
+ann_col_sub <- ann_col[colnames(KD_corr_pathways_k27), , drop = FALSE]
+pheatmap(KD_corr_pathways_k27,color = my_cols, breaks = seq(0.0, 0.8, length.out = 101),cluster_rows = F,cluster_cols = F,show_rownames = FALSE,show_colnames = T,main = "Cluster 27 KD Genes (n=89)",border_color = NA,legend_breaks = seq(0.0, 0.8, by = 0.1),annotation_col = ann_col_sub,annotation_colors = ann_colors_col,fontsize_col=4)
+mat_k27<-mat[,genes_k27]
+rownames(mat_k27)<-kegg_anno_filtered[rownames(mat_k27),]$description
+intersect(names( head(mat_k27[,"FAM78A"][order(mat_k27[,"FAM78A"])],10)),k27_KEGG@result$Description[1:16])
+
+KD_genes_DNA-Repair<- bitr(unlist(strsplit(k27_KEGG@result$geneID[k27_KEGG@result$Description == "Base excision repair"],"/")),fromType = "ENTREZID",toType = "SYMBOL",OrgDb = org.Hs.eg.db)$SYMBOL
+KD_genes_DNA-Repair_2<- bitr(unlist(strsplit(k27_KEGG@result$geneID[k27_KEGG@result$Description == "Base excision repair"],"/")),fromType = "ENTREZID",toType = "SYMBOL",OrgDb = org.Hs.eg.db)$SYMBOL
+mean_nes<-rowMeans(mat_k27,na.rm = TRUE)
+up_all <- rownames(mat_k27)[apply(mat_k27, 1, function(x) all(x > 0))]
+down_all <- rownames(mat_k27)[apply(mat_k27, 1, function(x) all(x < 0))]
+mean_nes<-rowMeans(mat_k27,na.rm = TRUE)
+prop_up<- rowMeans(mat_k27> 0, na.rm = TRUE)
+up_candidates <- rownames(mat_k27)[prop_up >= 0.6]
+up_table <- data.frame(pathway = up_candidates,mean_nes = mean_nes[up_candidates],prop_up = prop_up[up_candidates])
+up_table <- up_table[order(up_table$mean_nes,decreasing = T),][1:20,]
+prop_down <- rowMeans(mat_k27 < 0, na.rm = TRUE)
+down_candidates <- rownames(mat_k27)[prop_down >= 0.6]
+down_table <- data.frame(pathway = down_candidates,mean_nes = mean_nes[down_candidates],prop_down = prop_down[down_candidates])
+down_table <- down_table[order(down_table$mean_nes),][1:20,]
+down_df <- down_table %>%mutate(side = "Down",value = mean_nes,pathway_label = pathway)
+up_df <- up_table %>%mutate(side = "Up",value = mean_nes,pathway_label = pathway )
+down_df$y <- rev(seq_len(nrow(down_df)))
+up_df$y <- rev(seq_len(nrow(up_df)))
+ggplot() +geom_segment(data = down_df,aes(x = 0,xend = value, y = y,yend = y ),colour = "steelblue",linewidth = 0.6) +
+  geom_point(data = down_df,aes(x = value,y = y,size = abs(value)),colour = "steelblue") +
+  geom_segment(data = up_df,aes(x = 0,xend = value,y = y,yend = y),colour = "firebrick",linewidth = 0.6) +
+  geom_point(data = up_df,aes(x = value,y = y,size = abs(value)),colour = "firebrick") +
+  geom_text(data = down_df,aes(x = min(down_df$value) - 0.15,y = y,label = pathway_label),hjust = 1,size = 3) +
+  geom_text(data = up_df,aes(x = max(up_df$value) + 0.15,y = y,label = pathway_label),hjust = 0,size = 3) +
+  geom_vline(xintercept = 0,linewidth = 1) +scale_size_continuous(name = "|Mean NES|",range = c(2, 5)
+  ) +labs(x = "Mean NES",y = NULL) +theme_classic()  +coord_cartesian(xlim = c(min(down_df$value) - 1,max(up_df$value) + 1 ))+annotate("text",x = min(down_df$value),y = max(down_df$y) + 1,label = "Down-regulated pathways", colour = "steelblue",fontface = "bold",size = 4) + annotate("text",x = max(up_df$value), y = max(up_df$y) + 1,label = "Up-regulated pathways", colour = "firebrick",fontface = "bold",size = 4)
+k27_KEGG_pathway<-k27_KEGG@result[1:16,]
+k27_KEGG_pathway$Description<-factor(k27_KEGG_pathway$Description,levels = k27_KEGG_pathway$Description)
+ggplot(k27_KEGG_pathway,aes(x=-log10(pvalue),y=Description))+geom_point(aes(size=Count,color=-log10(pvalue)))+labs(x="-log10(Pvalue)",title="Significant enriched KEGG Pathways (pvalue<0.05) ") +scale_color_gradientn(colours = colorRampPalette(c("yellow", "orange", "red"))(100))+theme_bw()
+
+Venn_retained<-list("Top regulated pathways (cluster)"=c(up_table$pathway,down_table$pathway), "Top regulated pathways (FAM78A)"=c(names( head(mat_k27[,"FAM78A"][order(mat_k27[,"FAM78A"])],20)),names( tail(mat_k27[,"FAM78A"][order(mat_k27[,"FAM78A"])],20))), "Enriched pathways"=k27_KEGG_pathway$Description[1:16])
+venn(Venn_retained,zcolor=brewer.pal(3, "Pastel2"),  opacity = 0.5,box = F, ilcs = 0.8, sncs = 1,counts = TRUE)
+cls_pathway <- cutree(hc_pathway, k=40)
+genes_k4<- names(cls_pathway)[cls_pathway == 4]
+gene_df <- bitr(genes_k4,fromType = "SYMBOL",toType = "ENTREZID",OrgDb = org.Hs.eg.db)
+k4_KEGG <- enrichKEGG(gene = unique(gene_df$ENTREZID),organism = "hsa",pvalueCutoff = 0.05,qvalueCutoff = 0.05)
+genes_k4_ordered <- intersect(ordered_genes, genes_k4)
+KD_corr_pathways_k4 <- KD_corr_pathways[genes_k4_ordered, genes_k4_ordered]
+ann_col_sub <- ann_col[colnames(KD_corr_pathways_k4), , drop = FALSE]
+ann_colors_col <- list(Gene_Class = c(Known = "#1B9E77",Unknown = "#BDBDBD"))
+pheatmap(KD_corr_pathways_k4,color = my_cols, breaks = seq(0.0, 0.8, length.out = 101),cluster_rows = F,cluster_cols = F,show_rownames = FALSE,show_colnames = F,labels_col = col_labels,main = "Cluster 4 KD Genes (n=469)",border_color = NA,legend_breaks = seq(0.0, 0.8, by = 0.1),annotation_col = ann_col_sub,annotation_colors = ann_colors_col)
+mat_k4<-mat[,genes_k4_ordered]
+rownames(mat_k4)<-kegg_anno_filtered[rownames(mat_k4),]$description
+
+up_all <- rownames(mat_k4)[apply(mat_k4, 1, function(x) all(x > 0))]
+down_all <- rownames(mat_k4)[apply(mat_k4, 1, function(x) all(x < 0))]
+mean_nes<-rowMeans(mat_k4,na.rm = TRUE)
+prop_up<- rowMeans(mat_k4> 0, na.rm = TRUE)
+up_candidates <- rownames(mat_k4)[prop_up >= 0.6]
+up_table <- data.frame(pathway = up_candidates,mean_nes = mean_nes[up_candidates],prop_up = prop_up[up_candidates])
+up_table <- up_table[order(up_table$mean_nes,decreasing = T),][1:20,]
+prop_down <- rowMeans(mat_k4 < 0, na.rm = TRUE)
+down_candidates <- rownames(mat_k4)[prop_down >= 0.6]
+down_table <- data.frame(pathway = down_candidates,mean_nes = mean_nes[down_candidates],prop_down = prop_down[down_candidates])
+down_table <- down_table[order(down_table$mean_nes),][1:20,]
+down_df <- down_table %>%mutate(side = "Down",value = mean_nes,pathway_label = pathway)
+up_df <- up_table %>%mutate(side = "Up",value = mean_nes,pathway_label = pathway )
+down_df$y <- rev(seq_len(nrow(down_df)))
+up_df$y <- rev(seq_len(nrow(up_df)))
+
+ggplot() +geom_segment(data = down_df,aes(x = 0,xend = value, y = y,yend = y ),colour = "steelblue",linewidth = 0.6) +
+  geom_point(data = down_df,aes(x = value,y = y,size = abs(value)),colour = "steelblue") +
+  geom_segment(data = up_df,aes(x = 0,xend = value,y = y,yend = y),colour = "firebrick",linewidth = 0.6) +
+  geom_point(data = up_df,aes(x = value,y = y,size = abs(value)),colour = "firebrick") +
+  geom_text(data = down_df,aes(x = min(down_df$value) - 0.15,y = y,label = pathway_label),hjust = 1,size = 3) +
+  geom_text(data = up_df,aes(x = max(up_df$value) + 0.15,y = y,label = pathway_label),hjust = 0,size = 3) +
+  geom_vline(xintercept = 0,linewidth = 1) +scale_size_continuous(name = "|Mean NES|",range = c(2, 5)
+  ) +labs(x = "Mean NES",y = NULL) +theme_classic()  +coord_cartesian(xlim = c(min(down_df$value) - 1,max(up_df$value) + 1 ))+annotate("text",x = min(down_df$value),y = max(down_df$y) + 1,label = "Down-regulated pathways", colour = "steelblue",fontface = "bold",size = 4) + annotate("text",x = max(up_df$value), y = max(up_df$y) + 1,label = "Up-regulated pathways", colour = "firebrick",fontface = "bold",size = 4)
+KD_genes_Ubiquitin<- bitr(unlist(strsplit(k4_KEGG@result$geneID[k4_KEGG@result$Description == "Ubiquitin mediated proteolysis"],"/")),fromType = "ENTREZID",toType = "SYMBOL",OrgDb = org.Hs.eg.db)$SYMBOL
+k4_KEGG_pathway<-k4_KEGG@result[1:20,]
+k4_KEGG_pathway$Description<-factor(k4_KEGG_pathway$Description,levels = k4_KEGG_pathway$Description)
+ggplot(k4_KEGG_pathway,aes(x=-log10(pvalue),y=Description))+geom_point(aes(size=Count,color=-log10(pvalue)))+labs(x="-log10(Pvalue)",title="Significant enriched KEGG Pathways (pvalue<0.05) ") +scale_color_gradientn(colours = colorRampPalette(c("yellow", "orange", "red"))(100))+theme_bw()
+Venn_retained<-list("Top regulated pathways (cluster)"=c(up_table$pathway,down_table$pathway), "Top regulated pathways (C1orf21)"=c(names( head(mat_k4[,"C1orf21"][order(mat_k4[,"C1orf21"])],20)),names( tail(mat_k4[,"C1orf21"][order(mat_k4[,"C1orf21"])],20))), "Enriched pathways"=k4_KEGG_pathway$Description[1:20])
+venn(Venn_retained,zcolor=brewer.pal(3, "Pastel2"),  opacity = 0.5,box = F, ilcs = 0.8, sncs = 1,counts = TRUE)
+```

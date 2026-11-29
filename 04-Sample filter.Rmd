@@ -1,0 +1,41 @@
+```{r}
+#Sample filter
+Meta_UMI_all<-read.csv("20250731-siRNA-Meta_UMI_all-Symbol.csv",header = T)
+Meta_UMI_all$Total_UMI_count<-colSums(Gene_UMI_count)
+Meta_UMI_all_1<-Meta_UMI_all[-grep("Empty",Meta_UMI_all$Treatment),]
+Meta_UMI_all_1$log2_UMI_Count <- log2(Meta_UMI_all_1$Total_UMI_count)
+deltaQ <- round(as.numeric(quantile(log2(Meta_UMI_all_1$Total_UMI_count),0.75) - quantile(log2(Meta_UMI_all_1$Total_UMI_count),0.25)),4)
+outlier_r <- as.numeric(quantile(log2(Meta_UMI_all_1$Total_UMI_count),0.25)) - 1.5*deltaQ
+Meta_UMI_all_1$status <- ifelse(log2(Meta_UMI_all_1$Total_UMI_count) < outlier_r,"lowqc","pass")
+table(Meta_UMI_all_1$status)
+
+table(Meta_UMI_all_1[Meta_UMI_all_1$status=="lowqc",]$Plate)
+
+Meta_UMI_all_2<-Meta_UMI_all_2[-intersect(which(Meta_UMI_all_2$Plate=="siRNA_L13"),grep("EGFP",Meta_UMI_all_2$Treatment)),]
+
+Meta_UMI_all_2<-Meta_UMI_all_2[-which(Meta_UMI_all_2$Treatment=="HBB"),]
+
+Meta_UMI_NC<-Meta_UMI_all_2[Meta_UMI_all_2$Treatment=="NC",]
+
+Meta_UMI_siRNA<-Meta_UMI_all_2[-which(Meta_UMI_all_2$Treatment=="NC"),]
+
+for (i in 1:nrow(Meta_UMI_siRNA)) {
+  Symbol=Meta_UMI_siRNA$Symbol[i]
+  Plate=Meta_UMI_siRNA$Plate_rep[i]
+  Plate_NC_sample_id=Meta_UMI_NC[Meta_UMI_NC$Plate_rep==Plate,]$Sample_ID
+  siGene_exp<-Gene_UMI_count[Symbol,Meta_UMI_siRNA$Sample_ID[i]]
+  NC_exp<-as.numeric(Gene_UMI_count[Symbol,Plate_NC_sample_id])
+  Meta_UMI_siRNA$KD_effeciency[i]=siGene_exp/mean(NC_exp)
+  Meta_UMI_siRNA$KD_Effec[i]=ifelse(Meta_UMI_siRNA$KD_effeciency[i]<=0.7,"Yes","No")
+}
+table(Meta_UMI_siRNA$KD_Effec)
+Meta_UMI_siRNA_1<-na.omit(Meta_UMI_siRNA)
+Meta_UMI_siRNA_2<-Meta_UMI_siRNA_1[Meta_UMI_siRNA_1$KD_Effec=="Yes",1:9]
+
+Meta_UMI_all_3<-rbind(Meta_UMI_siRNA_2,Meta_UMI_NC)
+Meta_UMI_all_3$Plate_Symbol <- paste0(Meta_UMI_all_3$Plate, "/", Meta_UMI_all_3$Symbol)
+
+Gene_UMI_count_2<-Gene_UMI_count[,Meta_UMI_all_3$Sample_ID]
+Meta_UMI_all_3$Combo <- paste0(Meta_UMI_all_3$Plate, "/", Meta_UMI_all_3$Symbol)
+```
+

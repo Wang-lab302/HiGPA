@@ -1,0 +1,143 @@
+```{r}
+#Remove the batch effect 
+local_app_data <- Sys.getenv("LOCALAPPDATA")
+minor_version <- strsplit(R.version$minor, "\\.")[[1L]][1L]
+user_r_library <- file.path(local_app_data,"R","win-library",paste(R.version$major, minor_version, sep = "."))
+if (nzchar(local_app_data) && dir.exists(user_r_library)) {
+  .libPaths(c(user_r_library, .libPaths()))}
+
+if (!requireNamespace("data.table", quietly = TRUE)) {
+  stop("Package 'data.table' is required. Install it with install.packages('data.table').")}
+if (!requireNamespace("sva", quietly = TRUE)) {
+  stop("Package 'sva' is required. Install it with BiocManager::install('sva').")}
+
+args <- commandArgs(trailingOnly = TRUE)
+if (!(length(args) %in% c(0L, 3L))) {stop(paste( "Usage:","Rscript combat_seq_correction_all_himap.R [counts.csv metadata.csv output.csv]"))}
+
+script_arg <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
+if (length(script_arg) == 0L) {stop("Run this file with Rscript so it can locate the default input files.")}
+script_path <- sub("^--file=", "", script_arg[[1L]])
+script_dir <- dirname(normalizePath(script_path, winslash = "/", mustWork = TRUE))
+data_dir <- normalizePath(file.path(script_dir, ".."), winslash = "/", mustWork = TRUE)
+
+if (length(args) == 3L) {
+  counts_path <- normalizePath(args[[1L]], winslash = "/", mustWork = TRUE)
+  metadata_path <- normalizePath(args[[2L]], winslash = "/", mustWork = TRUE)
+  output_path <- normalizePath(args[[3L]], winslash = "/", mustWork = FALSE)
+} else {
+  counts_path <- file.path(data_dir, "20250731-siRNA-UMI-all.csv")
+  metadata_path <- file.path(data_dir, "20250731-siRNA-Meta_UMI_all.csv")
+  output_path <- file.path(data_dir, "20250731-siRNA-UMI-all_corrected.csv")
+}
+
+if (!file.exists(counts_path)) stop("Counts file not found: ", counts_path)
+if (!file.exists(metadata_path)) stop("Metadata file not found: ", metadata_path)
+
+log_path <- paste0(output_path, ".log")
+main <- function() {sink(log_path, split = TRUE)
+  on.exit(sink(), add = TRUE)
+  cat("HiMAP ComBat-seq run\n")
+  cat("Started:", format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z"), "\n")
+  cat("R version:", R.version.string, "\n")
+  cat("sva version:", as.character(utils::packageVersion("sva")), "\n")
+  cat("Counts:", counts_path, "\n")
+  cat("Metadata:", metadata_path, "\n")
+  cat("Output:", output_path, "\n\n")
+  cat("Reading count matrix with data.table::fread...\n")
+  counts_dt <- data.table::fread(counts_path,data.table = TRUE,check.names = FALSE,showProgress = TRUE,nThread = 2L )
+  if (ncol(counts_dt) < 2L) stop("Counts CSV must have a gene column and sample columns.")
+  gene_names <- as.character(counts_dt[[1L]])
+  sample_ids <- names(counts_dt)[-1L]
+  if (anyNA(gene_names) || any(!nzchar(gene_names))) { stop("The first column of the counts CSV contains missing gene IDs.") }
+  if (anyDuplicated(gene_names)) stop("Gene IDs in the counts CSV are not unique.")
+  if (anyDuplicated(sample_ids)) stop("Sample IDs in the counts CSV header are not unique.")
+  cat("Reading metadata...\n")
+  metadata <- data.table::fread(metadata_path,data.table = FALSE,check.names = FALSE,showProgress = TRUE)
+  required_columns <- c("Sample_ID", "Plate", "Treatment")
+  missing_columns <- setdiff(required_columns, names(metadata))
+  if (length(missing_columns) > 0L) {
+    stop("Metadata is missing required column(s): ", paste(missing_columns, collapse = ", "))}
+  metadata$Sample_ID <- as.character(metadata$Sample_ID)
+  if (anyNA(metadata$Sample_ID) || anyDuplicated(metadata$Sample_ID)) {
+    stop("Metadata Sample_ID values must be present and unique.") }
+  if (length(sample_ids) != nrow(metadata) || !setequal(sample_ids, metadata$Sample_ID)) {
+    stop("Counts sample columns and metadata Sample_ID values do not match exactly.")}
+  if (!identical(sample_ids, metadata$Sample_ID)) {
+    metadata <- metadata[match(sample_ids, metadata$Sample_ID), , drop = FALSE]
+    cat("Metadata rows were reordered to match the count matrix columns.\n")}
+  if (anyNA(metadata$Plate) || anyNA(metadata$Treatment)) {
+    stop("Plate and Treatment labels must not contain missing values.")}
+
+  cat("Building dense count matrix...\n")
+  counts <- as.matrix(counts_dt[, -1L, with = FALSE])
+  rm(counts_dt)
+  invisible(gc())
+
+  if (!is.numeric(counts)) stop("Count values must be numeric.")
+  if (nrow(counts) != length(gene_names) || ncol(counts) != length(sample_ids)) {
+    stop("Unexpected count matrix dimensions after reading the CSV.")}
+  rows_per_check <- 250L
+  for (first_row in seq.int(1L, nrow(counts), by = rows_per_check)) {
+    last_row <- min(nrow(counts), first_row + rows_per_check - 1L)
+    block <- counts[first_row:last_row, , drop = FALSE]
+    if (anyNA(block)) stop("Count matrix contains missing values.")
+    if (any(block < 0)) stop("Count matrix contains negative values.")
+    if (is.double(block) && any(block != floor(block))) {
+      stop("ComBat-seq requires integer raw counts; fractional values were found.")}
+    if (max(block) > .Machine$integer.max) {
+      stop("A count exceeds R's integer range; refusing lossy integer conversion.")} }
+  if (typeof(counts) != "integer") storage.mode(counts) <- "integer"
+  dimnames(counts) <- list(gene_names, sample_ids)
+  batch <- droplevels(factor(metadata$Plate))
+  group <- factor(
+    ifelse(metadata$Treatment == "Empty", "control", "perturbed"),
+    levels = c("control", "perturbed"))
+  batch_sizes <- table(batch)
+  if (length(batch_sizes) < 2L) stop("ComBat-seq requires at least two Plate batches.")
+  if (any(batch_sizes < 2L)) stop("ComBat-seq cannot process a Plate with only one sample.")
+  cat("\nInput dimensions:", nrow(counts), "genes x", ncol(counts), "samples\n")
+  cat("Plate batches:", nlevels(batch), "\n")
+  cat("Group counts:\n")
+  print(table(group))
+  cat("Plate sample counts:\n")
+  print(batch_sizes)
+  cat("\nComBat-seq parameters: full_mod=TRUE, shrink=FALSE, shrink.disp=FALSE\n")
+  cat("ComBat-seq uses dense matrices; monitor available RAM during this run.\n\n")
+  cat("Running sva::ComBat_seq...\n")
+  corrected <- sva::ComBat_seq(counts = counts, batch = batch,group = group,full_mod = TRUE,shrink = FALSE,shrink.disp = FALSE)
+  if (!identical(dim(corrected), dim(counts))) {
+    stop("ComBat-seq returned dimensions different from the input matrix.")}
+  cat("Writing corrected matrix...\n")
+  corrected_dt <- data.table::as.data.table(corrected)
+  data.table::setnames(corrected_dt, sample_ids)
+  gene_column <- "Unnamed: 0"
+  corrected_dt[, (gene_column) := gene_names]
+  data.table::setcolorder(corrected_dt, c(gene_column, sample_ids))
+  data.table::fwrite(corrected_dt,file = output_path,quote = "auto",nThread = 2L)
+  cat("\nCompleted successfully.\n")
+  cat("Output dimensions:", nrow(corrected), "genes x", ncol(corrected), "samples\n")
+  cat("Finished:", format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z"), "\n")
+  cat("\nSession information:\n")
+  print(utils::sessionInfo())
+}
+#draw the UMI and Gene number
+Gene_UMI_correct<-as.data.frame(read.csv("20250731-siRNA-UMI-all_corrected.csv",header=T,row.names = 1))
+Gene_UMI<-data.frame(Num_Gene=colSums(Gene_UMI_correct > 0), UMIs=colSums(Gene_UMI_correct))
+median_UMI  <- median(Gene_UMI$UMIs, na.rm = TRUE)
+median_Gene <- median(Gene_UMI$Num_Gene, na.rm = TRUE)
+
+ggscatter(Gene_UMI, x = "UMIs", y = "Num_Gene",
+          color = "Sienna1", size = 0.1, alpha = 0.2) +
+  geom_vline(xintercept = median_UMI, color = "red", linetype = "dashed") +
+  geom_hline(yintercept = median_Gene, color = "blue", linetype = "dashed") +
+  annotate("text", x = median_UMI, y = min(Gene_UMI$Num_Gene, na.rm = TRUE), 
+           label = paste0("Median UMI = ", round(median_UMI, 2)),
+           vjust = -1, hjust = -0.1, color = "red") +
+  annotate("text", x = min(Gene_UMI$UMIs, na.rm = TRUE), y = median_Gene, 
+           label = paste0("Median Genes = ", round(median_Gene, 2)),
+           vjust = -0.5, hjust = -0.1, color = "blue")+ coord_cartesian(
+    xlim = c(9000, max(Gene_UMI$UMIs, na.rm = TRUE)),
+    ylim = c(2000, max(Gene_UMI$Num_Gene, na.rm = TRUE))
+  )#n=30073
+```
+

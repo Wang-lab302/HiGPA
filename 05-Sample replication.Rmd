@@ -1,0 +1,64 @@
+```{r}
+treatment_vec <- paste0(Meta_UMI_all_2$Plate,Meta_UMI_all_2$Symbol)
+names(treatment_vec) <- Meta_UMI_all_2$Sample_ID
+genes_keep_list <- lapply(unique(treatment_vec), function(trt) {
+  sample_ids <- names(treatment_vec)[treatment_vec == trt]
+  subset_UMI <- Gene_UMI_count[, sample_ids, drop = FALSE]
+  rownames(subset_UMI)[rowSums(subset_UMI >= 1) == ncol(subset_UMI)]
+})
+Gene2<-Reduce(intersect, genes_keep_list)
+
+treatment_counts <- table(treatment_vec)
+valid_treatments <- names(treatment_counts)[treatment_counts > 1]
+samples_to_keep <- names(treatment_vec)[treatment_vec %in% valid_treatments]
+treatment_vec_filtered <- treatment_vec[samples_to_keep]
+treatment_corr_summary <- data.frame(Treatment = character(), Spearman_75thQuantile = numeric(),Num_Replicates = integer(), stringsAsFactors = FALSE)
+Gene_UMI_count_1<-Gene_UMI_count[Gene2,]
+for (trt in unique(treatment_vec_filtered)) {
+  sample_ids <- names(treatment_vec_filtered)[treatment_vec_filtered == trt] 
+  if (length(sample_ids) < 2) next
+  sub_expr <- Gene_UMI_count_1[, sample_ids, drop = FALSE]  
+  cor_matrix <- cor(sub_expr, method = "spearman")
+  lower_tri <- cor_matrix[lower.tri(cor_matrix)]
+  spearman_q75 <- quantile(lower_tri, 0.75, na.rm = TRUE)
+  treatment_corr_summary <- rbind(treatment_corr_summary, data.frame(
+    Treatment = trt,
+    Spearman_75thQuantile = spearman_q75,
+    Num_Replicates = length(sample_ids)
+  ))
+}
+
+
+set.seed(123)
+
+samples <- names(treatment_vec_filtered)
+pair_list <- vector("list", 9372)
+i <- 1
+while (i <= 9372) {
+  s1 <- sample(samples, 1)
+  s2 <- sample(samples, 1)
+  if (s1 != s2 && treatment_vec_filtered[s1] != treatment_vec_filtered[s2]) {
+    pair_list[[i]] <- c(Sample1 = s1, Sample2 = s2,Treatment1 = treatment_vec_filtered[s1],Treatment2 = treatment_vec_filtered[s2])
+    i <- i + 1
+  }
+}
+
+pair_df_sampled <- do.call(rbind, pair_list)
+pair_df_sampled <- as.data.frame(pair_df_sampled, stringsAsFactors = FALSE)
+
+cor_vec <- numeric(nrow(pair_df_sampled))
+for (i in seq_len(nrow(pair_df_sampled))) {
+  s1 <- pair_df_sampled$Sample1[i]
+  s2 <- pair_df_sampled$Sample2[i]
+  vec1 <- Gene_UMI_count_1[, s1]
+  vec2 <- Gene_UMI_count_1[, s2]
+  cor_val <- suppressWarnings(cor(vec1, vec2, method = "spearman", use = "pairwise.complete.obs"))
+  cor_vec[i] <- cor_val
+}
+pair_df_sampled$Spearman_Correlation <- cor_vec
+
+CC_1<-data.frame(cc=c(treatment_corr_summary$Spearman_75thQuantile,pair_df_sampled$Spearman_Correlation),Class=rep(c("Rep","Random"),each=9372))
+ggplot(CC_1,aes(x=cc,fill=Class))+geom_density(alpha=0.6)+theme_classic()+scale_fill_manual(values=c("LightGray", "salmon"))+ylab("Density")+xlab("Correlation coefficient")
+
+```
+

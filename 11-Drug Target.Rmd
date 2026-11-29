@@ -1,0 +1,164 @@
+```{r}
+Target_inhibitor<-read.csv("TCM_2_SiRNA_top_200.csv",header = T)
+Target_inhibitor<-Target_inhibitor[order(Target_inhibitor$z.score,decreasing = T),]
+result <- gsub("_.*?(,|$)", "\\1", Target_inhibitor$TCM) 
+ result <- gsub(",\\s*$", "", result) 
+Target_inhibitor$TCM_id <- strsplit(result, ",\\s*")
+TCM_info<-read.csv("20251110-1-TCM-info.csv",header = T)
+Target_inhibitor_1<-Target_inhibitor[Target_inhibitor$TCM_id%in%TCM_info$Catalog.Number,]
+library(dplyr)
+Target_inhibitor_1 <- Target_inhibitor_1 %>%group_by(TCM_id, sigid) %>%mutate(Count_pairs = n()) %>%ungroup()
+Target_inhibitor_1 <- Target_inhibitor_1 %>%
+  mutate(Dataset = case_when(
+    grepl("231_10", TCM, ignore.case = TRUE) ~ "231_10",
+    grepl("231_20", TCM, ignore.case = TRUE) ~ "231_20",
+    grepl("293t_10", TCM, ignore.case = TRUE) ~ "293T_10",
+    grepl("293t_20", TCM, ignore.case = TRUE) ~ "293T_20",
+    TRUE ~ NA_character_  
+  ))
+Target_inhibitor_1<-as.data.frame(Target_inhibitor_1)
+Target_inhibitor_231<-Target_inhibitor_1[Target_inhibitor_1$Dataset%in%c("231_10", "231_20"),]
+colnames(Target_inhibitor_231)[2]<-"siRNA"
+Target_inhibitor_231$TCM_id<-as.character(Target_inhibitor_231$TCM_id)
+
+Target_inhibitor_231$Cor_3393<-rep(1:nrow(Target_inhibitor_231))
+Target_inhibitor_231$Num_G_DEG<-rep(1:nrow(Target_inhibitor_231))
+Target_inhibitor_231$Num_T_DEG<-rep(1:nrow(Target_inhibitor_231))
+Target_inhibitor_231$Num_G_DEG_3393<-rep(1:nrow(Target_inhibitor_231))
+Target_inhibitor_231$Cor_G_DEG_3393<-rep(1:nrow(Target_inhibitor_231))
+Target_inhibitor_231$Num_T_DEG_3393<-rep(1:nrow(Target_inhibitor_231))
+Target_inhibitor_231$Cor_T_DEG_3393<-rep(1:nrow(Target_inhibitor_231))
+
+
+for (i in 1:nrow(Target_inhibitor_231)) {
+  siRNA_FC<-FC_DEG_100_KD_30_deduplicate[intersect(rownames(FC_DEG_100_KD_30_deduplicate),Gene_3407$Symbol_1),grep(paste0("^",Target_inhibitor_231$siRNA[i],"$"),colnames(FC_DEG_100_KD_30_deduplicate))]
+  siRNA_DEG_FC<-FC_DEG_100_KD_30_deduplicate[rownames(DEG_100_KD_30_deduplicate[which(DEG_100_KD_30_deduplicate[,grep(paste0("^",Target_inhibitor_231$siRNA[i],"$"),colnames(FC_DEG_100_KD_30_deduplicate))]==1),]),grep(paste0("^",Target_inhibitor_231$siRNA[i],"$"), colnames(FC_DEG_100_KD_30_deduplicate))]
+  if (grepl("231_10", Target_inhibitor_231$TCM[i], ignore.case = TRUE)) {
+    Drug_FC<-FC_231_10_Drug[, Target_inhibitor_231$TCM_id[i]]
+    Drug_FC_3393 <- FC_231_10_Drug[intersect(rownames(FC_DEG_100_KD_30_deduplicate),Gene_3407$Symbol_1), Target_inhibitor_231$TCM_id[i]]
+    Drug_FC_TCM_DEG<-FC_231_10_Drug[which(DEG_231_10_Drug[,Target_inhibitor_231$TCM_id[i]]==1),Target_inhibitor_231$TCM_id[i]]
+  } else if (grepl("231_20", Target_inhibitor_231$TCM[i], ignore.case = TRUE)) {
+    Drug_FC<-FC_231_20_Drug[, Target_inhibitor_231$TCM_id[i]]
+    Drug_FC_3393<- FC_231_20_Drug[intersect(rownames(FC_DEG_100_KD_30_deduplicate),Gene_3407$Symbol_1), Target_inhibitor_231$TCM_id[i]]
+    Drug_FC_TCM_DEG<-FC_231_20_Drug[which(DEG_231_20_Drug[,Target_inhibitor_231$TCM_id[i]]==1),Target_inhibitor_231$TCM_id[i]]
+  }else {
+    Drug_FC_3393 <- NA
+    Drug_FC<NA
+    Drug_FC_TCM_DEG<NA
+  }
+ Target_inhibitor_231$Cor_3393[i]<-cor(siRNA_FC,Drug_FC_3393)
+ siRNA_DEG_FC<-FC_DEG_100_KD_30_deduplicate[rownames(DEG_100_KD_30_deduplicate[which(DEG_100_KD_30_deduplicate[,grep(paste0("^",Target_inhibitor_231$siRNA[i],"$"),colnames(FC_DEG_100_KD_30_deduplicate))]==1),]),grep(paste0("^",Target_inhibitor_231$siRNA[i],"$"), colnames(FC_DEG_100_KD_30_deduplicate))]
+ Target_inhibitor_231$Num_G_DEG[i]<-length(siRNA_DEG_FC)
+ Target_inhibitor_231$Num_G_DEG_3393[i]<-length(intersect(names(siRNA_DEG_FC),names(Drug_FC_3393)))
+ Target_inhibitor_231$Cor_G_DEG_3393[i]<-cor(siRNA_DEG_FC[intersect(names(siRNA_DEG_FC),names(Drug_FC_3393))],Drug_FC_3393[intersect(names(siRNA_DEG_FC),names(Drug_FC_3393))])
+ Target_inhibitor_231$Num_T_DEG[i]<-length(Drug_FC_TCM_DEG)
+ Target_inhibitor_231$Num_T_DEG_3393[i]<-length(intersect(names(Drug_FC_TCM_DEG),intersect(rownames(FC_DEG_100_KD_30_deduplicate),Gene_3407$Symbol_1)))
+  Target_inhibitor_231$Cor_T_DEG_3393[i]<-cor(siRNA_FC[intersect(names(Drug_FC_TCM_DEG),intersect(rownames(FC_DEG_100_KD_30_deduplicate),Gene_3407$Symbol_1))],Drug_FC[intersect(names(Drug_FC_TCM_DEG),intersect(rownames(FC_DEG_100_KD_30_deduplicate),Gene_3407$Symbol_1))])
+ print(i)
+}
+library(dplyr)
+df <- Target_inhibitor_231 %>%group_by(Dataset) %>%
+  mutate(
+    z_norm    = (z.score - min(z.score)) / (max(z.score) - min(z.score)),
+    corG_norm = (Cor_G_DEG_3393 - min(Cor_G_DEG_3393)) / (max(Cor_G_DEG_3393) - min(Cor_G_DEG_3393)),
+    corT_norm = (Cor_T_DEG_3393 - min(Cor_T_DEG_3393)) / (max(Cor_T_DEG_3393) - min(Cor_T_DEG_3393))
+  ) %>%ungroup()
+
+df <- df %>%mutate(S = (z_norm + corG_norm + corT_norm) / 3)
+wide <- df%>%select(siRNA, TCM_id, Dataset, S) %>%tidyr::pivot_wider(names_from=Dataset, values_from =S, names_prefix = "S_")
+penalty_factor <- 0.6
+wide <- wide %>%rowwise() %>%mutate(
+    Final_score = if (!is.na(S_231_10) && !is.na(S_231_20)) {
+      sqrt(S_231_10 * S_231_20) } else {
+      penalty_factor * mean(c(S_231_10, S_231_20), na.rm = TRUE)}) %>% ungroup() %>%  arrange(desc(Final_score))
+head(wide, 10)
+library(ggplot2)
+library(ggrepel)
+library(dplyr)
+plot_dat <- wide %>%arrange(desc(Final_score)) %>%mutate(idx = row_number())
+plot_dat <- plot_dat %>%mutate(label = case_when(
+      siRNA == "GNAZ" & TCM_id == "Compd1659" ~ paste0("GNAZ - Compd1659"),
+      siRNA == "GNAZ" & TCM_id == "Compd1655" ~ paste0("GNAZ - Compd1655"),
+      TRUE ~ NA_character_))
+ggplot(plot_dat, aes(x = idx, y = Final_score)) +geom_point(size = 1, color = "DarkSlateGray", alpha = 0.8) +
+  geom_point(data = filter(plot_dat, !is.na(label)),aes(x = idx, y = Final_score),color = "firebrick", size = 2) +
+  geom_text_repel(aes(label = label),size = 3,max.overlaps = Inf,color = "firebrick",na.rm = TRUE) +
+  theme_classic() +labs(y = "Final Score",title = "siRNA-TCM Relation Score (Ranked)",x = "Ranked siRNA-TCM Pairs")
+
+GNAZ_DEG<-rownames(DEG_100_KD_30_deduplicate)[DEG_100_KD_30_deduplicate[, "GNAZ"] == 1]
+Compd1659_DEG_10<-rownames(DEG_231_10_Drug)[DEG_231_10_Drug[, "Compd1659"] == 1]
+Compd1659_DEG_20<-rownames(DEG_231_20_Drug)[DEG_231_20_Drug[, "Compd1659"] == 1]
+
+library(VennDiagram)
+library(RColorBrewer)
+venn_plot <- venn.diagram( x = list("GNAZ_DEG" = GNAZ_DEG,"Yadanziolide A_DEG_10" = Compd1659_DEG_10,"Yadanziolide A_DEG_20" = Compd1659_DEG_20),filename = NULL,lwd = 2,lty = "blank",fill = brewer.pal(3, "Pastel2"),alpha = 0.50,cex = 0.6,fontface = "bold",cat.cex = 0.6,cat.fontface = "bold",scaled = TRUE,offset = 0.5)
+grid.newpage()
+grid.draw(venn_plot)
+
+
+Comm_DEG_GNAZ_Compd1659<-intersect(intersect(Compd1659_DEG_10,Compd1659_DEG_20),GNAZ_DEG)
+FC_Comm_DEG_GNAZ_Compd1659<-data.frame(GANZ=FC_DEG_100_KD_30_deduplicate[Comm_DEG_GNAZ_Compd1659,"GNAZ"],Compd1659_DEG_10=FC_231_10_Drug[Comm_DEG_GNAZ_Compd1659,"Compd1659"],Compd1659_DEG_20=FC_231_20_Drug[Comm_DEG_GNAZ_Compd1659,"Compd1659"])
+library(pheatmap)
+max_val <- max(abs(FC_Comm_DEG_GNAZ_Compd1659), na.rm = TRUE)
+breaks <- c(seq(-max_val, -0.58, length.out = 50), seq(-0.58, 0.58, length.out = 3)[-c(1,3)],  seq(0.58, max_val, length.out = 50))
+colors <- c(colorRampPalette(c("blue", "white"))(49),"white",  colorRampPalette(c("white", "red"))(49))
+pheatmap(FC_Comm_DEG_GNAZ_Compd1659,fontsize = 6,border_color = NA,show_colnames = T,color = colors,breaks = breaks)
+
+GNAZ_DEG<-rownames(DEG_100_KD_30_deduplicate)[DEG_100_KD_30_deduplicate[, "GNAZ"] == 1]
+Compd1655_DEG_10<-rownames(DEG_231_10_Drug)[DEG_231_10_Drug[, "Compd1655"] == 1]
+Compd1655_DEG_20<-rownames(DEG_231_20_Drug)[DEG_231_20_Drug[, "Compd1655"] == 1]
+
+library(VennDiagram)
+library(RColorBrewer)
+library(grid)
+venn_plot <- venn.diagram( x = list("GNAZ_DEG" = GNAZ_DEG,"Bruceine D_DEG_10" = Compd1655_DEG_10,"Bruceine D_DEG_20" = Compd1655_DEG_20),filename = NULL,lwd = 2,lty = "blank",fill = brewer.pal(3, "Pastel2"),alpha = 0.50,cex = 0.6,fontface = "bold",cat.cex = 0.6,cat.fontface = "bold",scaled = TRUE,offset = 0.5)
+grid.newpage()
+grid.draw(venn_plot)
+
+
+Comm_DEG_GNAZ_Compd1655<-intersect(intersect(Compd1655_DEG_10,Compd1655_DEG_20),GNAZ_DEG)
+FC_Comm_DEG_GNAZ_Compd1655<-data.frame(GANZ=FC_DEG_100_KD_30_deduplicate[Comm_DEG_GNAZ_Compd1655,"GNAZ"],Compd1655_DEG_10=FC_231_10_Drug[Comm_DEG_GNAZ_Compd1655,"Compd1655"],Compd1655_DEG_20=FC_231_20_Drug[Comm_DEG_GNAZ_Compd1655,"Compd1655"])
+library(pheatmap)
+max_val <- max(abs(FC_Comm_DEG_GNAZ_Compd1655), na.rm = TRUE)
+breaks <- c(seq(-max_val, -0.58, length.out = 50), seq(-0.58, 0.58, length.out = 3)[-c(1,3)],  seq(0.58, max_val, length.out = 50))
+colors <- c(colorRampPalette(c("blue", "white"))(49),"white",  colorRampPalette(c("white", "red"))(49))
+pheatmap(FC_Comm_DEG_GNAZ_Compd1655,fontsize = 6,border_color = NA,show_colnames = T,color = colors,breaks = breaks)
+library(enrichplot)
+library(clusterProfiler)
+Up_GNAZ<-FC_DEG_100_KD_30_deduplicate[GNAZ_DEG, "GNAZ"][FC_DEG_100_KD_30_deduplicate[GNAZ_DEG, "GNAZ"] > 0]
+Up_GNAZ<-sort(Up_GNAZ, decreasing = TRUE)
+Down_GNAZ<-FC_DEG_100_KD_30_deduplicate[GNAZ_DEG, "GNAZ"][FC_DEG_100_KD_30_deduplicate[GNAZ_DEG, "GNAZ"] < 0]
+Down_GNAZ<-sort(Down_GNAZ, decreasing = TRUE)
+Compd1659_10_Up<-names(FC_231_10_Drug[Compd1659_DEG_10, "Compd1659"][FC_231_10_Drug[Compd1659_DEG_10, "Compd1659"] > 0])
+Compd1659_10_Down<-names(FC_231_10_Drug[Compd1659_DEG_10, "Compd1659"][FC_231_10_Drug[Compd1659_DEG_10, "Compd1659"] < 0])
+Compd1659_20_Up<-names(FC_231_20_Drug[Compd1659_DEG_20, "Compd1659"][FC_231_20_Drug[Compd1659_DEG_20, "Compd1659"] > 0])
+Compd1659_20_Down<-names(FC_231_20_Drug[Compd1659_DEG_20, "Compd1659"][FC_231_20_Drug[Compd1659_DEG_20, "Compd1659"] < 0])
+Compd1655_10_Up<-names(FC_231_10_Drug[Compd1655_DEG_10, "Compd1655"][FC_231_10_Drug[Compd1655_DEG_10, "Compd1655"] > 0])
+Compd1655_10_Down<-names(FC_231_10_Drug[Compd1655_DEG_10, "Compd1655"][FC_231_10_Drug[Compd1655_DEG_10, "Compd1655"] < 0])
+Compd1655_20_Up<-names(FC_231_20_Drug[Compd1655_DEG_20, "Compd1655"][FC_231_20_Drug[Compd1655_DEG_20, "Compd1655"] > 0])
+Compd1655_20_Down<-names(FC_231_20_Drug[Compd1655_DEG_20, "Compd1655"][FC_231_20_Drug[Compd1655_DEG_20, "Compd1655"] < 0])
+Compd_1659_DEG_set<-data.frame(Term=c(rep("Compd1659_10_Up",length(Compd1659_10_Up)),rep("Compd1659_10_Down",length(Compd1659_10_Down)),rep("Compd1659_20_Up",length(Compd1659_20_Up)),rep("Compd1659_20_Down",length(Compd1659_20_Down))),Gene=c(Compd1659_10_Up,Compd1659_10_Down,Compd1659_20_Up,Compd1659_20_Down))
+GSEA_GNAZ_Compd1569_Up <- GSEA(Up_GNAZ, TERM2GENE = Compd_1659_DEG_set, verbose=FALSE,pvalueCutoff = 1)
+gseaplot2(GSEA_GNAZ_Compd1569_Up,geneSetID = c("Compd1659_20_Up", "Compd1659_10_Up"),color = c("PaleVioletRed", "SandyBrown"),pvalue_table = T,title = "GSEA result of Up regulated Genes in GNAZ for Up Genesets of Yadanziolide A",subplots=c(1,2),base_size = 8)
+
+gseaplot2(GSEA_GNAZ_Compd1569_Up,geneSetID =  "Compd1659_10_Up",color = "PaleVioletRed",pvalue_table = T,title = "GSEA result of Up regulated Genes in GNAZ for Up Genesets of Yadanziolide A 10",subplots=c(1,2),base_size = 8)
+gseaplot2(GSEA_GNAZ_Compd1569_Up,geneSetID =  "Compd1659_20_Up",color = "PaleVioletRed",pvalue_table = T,title = "GSEA result of Up regulated Genes in GNAZ for Up Genesets of Yadanziolide A 20",subplots=c(1,2),base_size = 8)
+
+GSEA_GNAZ_Compd1569_Down <- GSEA(Down_GNAZ, TERM2GENE = Compd_1659_DEG_set, verbose=FALSE,pvalueCutoff = 1)
+gseaplot2(GSEA_GNAZ_Compd1569_Down,geneSetID = c("Compd1659_20_Down", "Compd1659_10_Down"),color = c("LightSkyBlue", "LightSeaGreen"),pvalue_table = T,title = "GSEA result of Down regulated Genes in GNAZ for Down Genesets of Yadanziolide A",subplots=c(1,2),base_size = 8)
+
+gseaplot2(GSEA_GNAZ_Compd1569_Down,geneSetID =  "Compd1659_10_Down",color = "green",pvalue_table = T,title = "GSEA result of Down regulated Genes in GNAZ for Down Genesets of Yadanziolide A 10",subplots=c(1,2),base_size = 8)
+gseaplot2(GSEA_GNAZ_Compd1569_Down,geneSetID =  "Compd1659_20_Down",color = "green",pvalue_table = T,title = "GSEA result of Down regulated Genes in GNAZ for Down Genesets of Yadanziolide A 20",subplots=c(1,2),base_size = 8)
+
+Compd_1655_DEG_set<-data.frame(Term=c(rep("Compd1655_10_Up",length(Compd1655_10_Up)),rep("Compd1655_10_Down",length(Compd1655_10_Down)),rep("Compd1655_20_Up",length(Compd1655_20_Up)),rep("Compd1655_20_Down",length(Compd1655_20_Down))),Gene=c(Compd1655_10_Up,Compd1655_10_Down,Compd1655_20_Up,Compd1655_20_Down))
+GSEA_GNAZ_Compd1555_Up <- GSEA(Up_GNAZ, TERM2GENE = Compd_1655_DEG_set, verbose=FALSE,pvalueCutoff = 1)
+gseaplot2(GSEA_GNAZ_Compd1555_Up,geneSetID = c("Compd1655_20_Up", "Compd1655_10_Up"),color = c("PaleVioletRed", "SandyBrown"),pvalue_table = T,title = "GSEA result of Up regulated Genes in GNAZ for Up Genesets of Bruceine D",subplots=c(1,2),base_size = 8)
+
+gseaplot2(GSEA_GNAZ_Compd1555_Up,geneSetID =  "Compd1655_10_Up",color = "PaleVioletRed",pvalue_table = T,title = "GSEA result of Up regulated Genes in GNAZ for Up Genesets of Bruceine D 10",subplots=c(1,2),base_size = 8)
+gseaplot2(GSEA_GNAZ_Compd1555_Up,geneSetID =  "Compd1655_20_Up",color = "PaleVioletRed",pvalue_table = T,title = "GSEA result of Up regulated Genes in GNAZ for Up Genesets of Bruceine D 20",subplots=c(1,2),base_size = 8)
+GSEA_GNAZ_Compd1655_Down <- GSEA(Down_GNAZ, TERM2GENE = Compd_1655_DEG_set, verbose=FALSE,pvalueCutoff = 1)
+gseaplot2(GSEA_GNAZ_Compd1655_Down,geneSetID = c("Compd1655_20_Down", "Compd1655_10_Down"),color = c("LightSkyBlue", "LightSeaGreen"),pvalue_table = T,title = "GSEA result of Down regulated Genes in GNAZ for Down Genesets of Bruceine D",subplots=c(1,2),base_size = 8)
+
+gseaplot2(GSEA_GNAZ_Compd1655_Down,geneSetID =  "Compd1655_10_Down",color = "green",pvalue_table = T,title = "GSEA result of Down regulated Genes in GNAZ for Down Genesets of Bruceine D 10",subplots=c(1,2),base_size = 8)
+gseaplot2(GSEA_GNAZ_Compd1655_Down,geneSetID =  "Compd1655_20_Down",color = "green",pvalue_table = T,title = "GSEA result of Down regulated Genes in GNAZ for Down Genesets of Bruceine D 20",subplots=c(1,2),base_size = 8)
+```

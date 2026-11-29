@@ -1,0 +1,44 @@
+```{r}
+#Read GPGS data
+getwd()
+setwd("../20250731-UMI")
+UMI_Info<-list()
+list.files()
+length(list.files())
+list.files()[1]
+list.files()[2]
+j=1
+class(list.files()[1])
+for (i in seq(2,length(list.files()))) {
+  UMI_Info[[j]]<-read.csv(list.files()[i],header = T,row.names = 1)
+  j=j+1
+}
+for (i in 1:length(UMI_Info)) {
+  print(dim(UMI_Info[[i]]))
+}
+sum_sample<-0
+for (i in 1:length(UMI_Info)) {
+  print(dim(UMI_Info[[i]]))
+  sum_sample<-sum_sample+ncol(UMI_Info[[i]])
+}
+
+Gene_UMI_count<-matrix(0,18747,1)
+for (i in 1:length(UMI_Info)) {
+    Gene_UMI_count<-cbind(Gene_UMI_count,UMI_Info[[i]])
+}
+Gene_UMI_count<-Gene_UMI_count[,-1]
+write.csv(Gene_UMI_count,"siRNA-UMI-all.csv")
+
+#Extract Metadata
+Sample_plate_1<-c()
+for (i in seq(3,length(list.files()))) {
+  Sample_num<-ncol(UMI_Info[[i-2]])
+  Sample_plate_1<-c(Sample_plate_1,rep(list.files()[i],Sample_num))
+}
+Smaple<-colnames(Gene_UMI_count)
+Sample_plate_1<-sub("^GW_(.*)_filtered_cts\\.csv$", "\\1", Sample_plate_1)
+Sample_plate_2<-sub("_[^_]+$", "", Sample_plate_1)
+Meta_UMI_all<-data.frame(Sample_ID=Smaple,Plate=Sample_plate_2,Plate_rep=Sample_plate_1,cell_line=rep("MDA_MB_231",length(Smaple)))
+write.csv(Meta_UMI_all,"siRNA-Meta_UMI_all.csv")
+```
+
