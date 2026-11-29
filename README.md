@@ -3,7 +3,7 @@
 ## Overview
 
 The **HiMAP-seq Genetic Perturbation Atlas (HiGPA)** is a genome-scale transcriptomic resource that systematically characterizes cellular responses to genetic perturbations by integrating arrayed siRNA-mediated gene knockdown with high-throughput HiMAP-seq technology.
- 9,283 gene perturbations in the human breast cancer cell line MDA-MB-231.
+ 9,285 gene perturbations in the human breast cancer cell line MDA-MB-231.
 This repository contains the R Markdown analysis workflows associated with the HiGPA study, encompassing data evaluation, preprocessing, quality control, genetic perturbation signature generation, and downstream biological analyses.
 
 
