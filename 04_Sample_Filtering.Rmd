@@ -1,8 +1,7 @@
 ```{r}
 #Sample filter
-Meta_UMI_all<-read.csv("20250731-siRNA-Meta_UMI_all-Symbol.csv",header = T)
-Meta_UMI_all$Total_UMI_count<-colSums(Gene_UMI_count)
-Meta_UMI_all_1<-Meta_UMI_all[-grep("Empty",Meta_UMI_all$Treatment),]
+Meta_UMI_all_1<-read.csv("20250731-siRNA-Meta_UMI_all-Symbol.csv",header = T)
+Meta_UMI_all_1$Meta_UMI_all_1<-colSums(Meta_UMI_all_1)
 Meta_UMI_all_1$log2_UMI_Count <- log2(Meta_UMI_all_1$Total_UMI_count)
 deltaQ <- round(as.numeric(quantile(log2(Meta_UMI_all_1$Total_UMI_count),0.75) - quantile(log2(Meta_UMI_all_1$Total_UMI_count),0.25)),4)
 outlier_r <- as.numeric(quantile(log2(Meta_UMI_all_1$Total_UMI_count),0.25)) - 1.5*deltaQ
